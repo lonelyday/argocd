@@ -9,7 +9,7 @@ agent: spoke1-tenant0
 repoURL: https://github.com/lonelyday/argocd.git
 
 # Default git revision (tag) tracked by children that do not set "revision". The tag must exist in the repo
-# and contain apps/app21 and apps/app22 (app22 first appears in v37).
+# and contain apps/claas, apps/agentaas and apps/aiiaas.
 # Changing it changes the children's spec, which is what starts an upgrade.
 version: v37
 
@@ -28,17 +28,26 @@ project: default
 #              Without it Argo CD uses its default (5). 0 = no retries, -1 = unlimited.
 #   notify     (optional) true = subscribe to the analyzer webhook (annotations).
 apps:
-  # app21: PreSync hook + nginx Deployment + PostSync health check. Wave 0 = first.
-  - name: app21
+  # The three tenant0 services are independent of each other, so they share wave 0
+  # (Argo CD applies one wave in parallel). A different wave would make a service wait for the previous one.
+  # claas: PreSync hook + nginx Deployment + PostSync health check.
+  - name: claas
     wave: 0
-    path: apps/app21
-    namespace: tenant0-app21
+    path: apps/claas
+    namespace: tenant0-claas
     retryLimit: 1
     notify: true
-  # app22: httpd Deployment. Wave 1 = starts only after app21 is Healthy.
-  - name: app22
-    wave: 1
-    path: apps/app22
-    namespace: tenant0-app22
+  # agentaas: httpd Deployment.
+  - name: agentaas
+    wave: 0
+    path: apps/agentaas
+    namespace: tenant0-agentaas
+    retryLimit: 1
+    notify: true
+  # aiiaas: httpd Deployment.
+  - name: aiiaas
+    wave: 0
+    path: apps/aiiaas
+    namespace: tenant0-aiiaas
     retryLimit: 1
     notify: true

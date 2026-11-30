@@ -1,7 +1,7 @@
 # Trigger for the app-of-apps pipeline "tenant0-parent-upgrade". In the target architecture k8-wrapper
 # creates this object. Create with:  kubectl --context k3s create -f 31-pipelinerun-parent.yaml
 #
-# The order of the apps (app21, then app22) is NOT set here. It is the sync-wave in
+# The order of the apps (claas, agentaas, aiiaas) is NOT set here. It is the sync-wave in
 # app-of-apps-agent/values.yaml of the git tag given in "target-revision". To change the order or add
 # an app: edit that file, push a NEW tag, and put the tag below.
 apiVersion: tekton.dev/v1
@@ -27,10 +27,10 @@ spec:
     # Git repository with the chart and the apps. Must be reachable from the spoke.
     - name: repo-url
       value: https://github.com/lonelyday/argocd.git
-    # Git tag of the upgrade. It must contain app-of-apps-agent/, apps/app21 and apps/app22.
-    # v37 = working version, v38 = failure test (app21 uses an image that does not exist), v39 = fixed, v40 = PreSync failure test (presync.exitCode: 1 in app21).
+    # Git tag of the upgrade. It must contain app-of-apps-agent/, apps/claas, apps/agentaas and apps/aiiaas.
+    # v37..v40 are the old two-app versions (app21/app22). The renamed services need a NEW tag (v41 or later).
     - name: target-revision
-      value: v40
+      value: v41
     # Maximum time to wait for ALL waves.
     - name: wait-timeout-seconds
       value: "900"

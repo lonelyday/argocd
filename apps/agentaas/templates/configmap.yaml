@@ -1,4 +1,4 @@
-# app22, httpd configuration and the served files. Mounted read-only into the httpd container.
+# agentaas, httpd configuration and the served files. Mounted read-only into the httpd container.
 #
 # Why a custom config: the stock image config writes to paths that are read-only here.
 # This file keeps the pid file in /tmp, logs to stdout/stderr and serves two files from the
@@ -13,7 +13,7 @@
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: tenant0-app22-httpd-conf
+  name: tenant0-agentaas-httpd-conf
   labels:
     tenant0/chart-version: {{ .Chart.Version | quote }}
 data:
@@ -42,4 +42,4 @@ data:
   healthz: |
     ok
   index.txt: |
-    tenant0 app22 httpd {{ .Chart.Version }}
+    tenant0 agentaas httpd {{ .Chart.Version }}

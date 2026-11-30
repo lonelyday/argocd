@@ -1,4 +1,4 @@
-# app21, PreSync hook: runs BEFORE the Sync phase and exits with .Values.presync.exitCode.
+# claas, PreSync hook: runs BEFORE the Sync phase and exits with .Values.presync.exitCode.
 #
 # With exit code 0 the Sync phase starts. With any other code the operation ends as
 # "Failed" and nothing is deployed.
@@ -13,7 +13,7 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: tenant0-app21-presync
+  name: tenant0-claas-presync
   annotations:
     argocd.argoproj.io/hook: PreSync
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
@@ -34,9 +34,9 @@ spec:
           command: ["/bin/sh", "-c"]
           args:
             - |
-              echo "$(date -u +%H:%M:%S) tenant0 app21 chart {{ .Chart.Version }} PRESYNC START"
+              echo "$(date -u +%H:%M:%S) tenant0 claas chart {{ .Chart.Version }} PRESYNC START"
               sleep {{ .Values.presync.sleepSeconds }}
-              echo "$(date -u +%H:%M:%S) tenant0 app21 chart {{ .Chart.Version }} PRESYNC END (exit {{ .Values.presync.exitCode }})"
+              echo "$(date -u +%H:%M:%S) tenant0 claas chart {{ .Chart.Version }} PRESYNC END (exit {{ .Values.presync.exitCode }})"
               exit {{ .Values.presync.exitCode }}
           resources:
             requests: { cpu: 10m, memory: 16Mi }

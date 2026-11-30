@@ -1,4 +1,4 @@
-# app21, nginx configuration. Mounted read-only into the nginx container.
+# claas, nginx configuration. Mounted read-only into the nginx container.
 #
 # Why a custom file: the stock nginx image has no content, so "GET /" returns 403 and cannot
 # serve as a probe target. This file defines:
@@ -13,7 +13,7 @@
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: tenant0-app21-nginx-conf
+  name: tenant0-claas-nginx-conf
   labels:
     tenant0/chart-version: {{ .Chart.Version | quote }}
 data:
@@ -32,6 +32,6 @@ data:
       server {
         listen 8080;
         location /healthz { default_type text/plain; return 200 "ok\n"; }
-        location / { default_type text/plain; return 200 "tenant0 app21 nginx {{ .Chart.Version }}\n"; }
+        location / { default_type text/plain; return 200 "tenant0 claas nginx {{ .Chart.Version }}\n"; }
       }
     }

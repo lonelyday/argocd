@@ -1,26 +1,31 @@
-# app22, the Sync phase: httpd Deployment and its Service. There are no hooks.
+# claas, the Sync phase: nginx Deployment and its Service.
 #
-# Probes (all three call GET /healthz on port 8080, served from the ConfigMap):
-#   startupProbe    gives httpd up to failureThreshold x periodSeconds = 30 s to start.
-#   readinessProbe  decides whether the pod receives traffic; Argo CD marks the Deployment
-#                   Healthy only when the pods are Ready.
-#   livenessProbe   restarts the container when httpd stops answering.
+# Probes (all three call GET /healthz on port 8080, defined in configmap.yaml):
+#   startupProbe    gives nginx up to failureThreshold x periodSeconds = 30 s to start. Until it
+#                   succeeds the other probes do not run.
+#   readinessProbe  decides whether the pod receives traffic from the Service. A failing pod is
+#                   removed from the Service endpoints but not restarted. The Deployment becomes
+#                   Healthy in Argo CD only when the pods are Ready.
+#   livenessProbe   restarts the container when nginx stops answering.
 #
 # VALUES THE USER MAY CONFIGURE
-#   replicas, image                          values.yaml.
-#   probe timings                            detection time is about periodSeconds x failureThreshold.
+#   replicas, image, progressDeadlineSeconds values.yaml.
+#   probe timings (initialDelaySeconds,      how fast a problem is detected: detection time is
+#     periodSeconds, timeoutSeconds,         about periodSeconds x failureThreshold.
+#     failureThreshold)
 #   strategy.rollingUpdate                   maxUnavailable 0 keeps the old pod until the new one is Ready.
-#   the checksum/httpd-conf annotation       restarts the pods when the ConfigMap changes.
+#   the checksum/nginx-conf annotation       restarts the pods when nginx.conf changes.
 #   the remaining security fields            non-root user 1001, read-only root filesystem, no capabilities.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: tenant0-app22-httpd
+  name: tenant0-claas-nginx
   labels:
-    app: tenant0-app22-httpd
+    app: tenant0-claas-nginx
     tenant0/chart-version: {{ .Chart.Version | quote }}
 spec:
   replicas: {{ .Values.replicas }}
+  progressDeadlineSeconds: {{ .Values.progressDeadlineSeconds }}
   strategy:
     type: RollingUpdate
     rollingUpdate:
@@ -28,13 +33,13 @@ spec:
       maxSurge: 1
   selector:
     matchLabels:
-      app: tenant0-app22-httpd
+      app: tenant0-claas-nginx
   template:
     metadata:
       labels:
-        app: tenant0-app22-httpd
+        app: tenant0-claas-nginx
       annotations:
-        checksum/httpd-conf: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        checksum/nginx-conf: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
     spec:
       securityContext:
         runAsNonRoot: true
@@ -43,9 +48,9 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       containers:
-        - name: httpd
+        - name: nginx
           image: {{ .Values.image }}
-          command: ["httpd", "-f", "/etc/httpd-conf/httpd.conf", "-DFOREGROUND"]
+          command: ["nginx", "-c", "/etc/nginx-conf/nginx.conf", "-g", "daemon off;"]
           ports:
             - name: http
               containerPort: 8080
@@ -75,19 +80,15 @@ spec:
             capabilities:
               drop: ["ALL"]
           volumeMounts:
-            - name: conf
-              mountPath: /etc/httpd-conf/httpd.conf
-              subPath: httpd.conf
-              readOnly: true
-            - name: conf
-              mountPath: /etc/httpd-www
+            - name: nginx-conf
+              mountPath: /etc/nginx-conf
               readOnly: true
             - name: tmp
               mountPath: /tmp
       volumes:
-        - name: conf
+        - name: nginx-conf
           configMap:
-            name: tenant0-app22-httpd-conf
+            name: tenant0-claas-nginx-conf
         - name: tmp
           emptyDir:
             sizeLimit: 16Mi
@@ -95,12 +96,12 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: tenant0-app22-httpd
+  name: tenant0-claas-nginx
   labels:
-    app: tenant0-app22-httpd
+    app: tenant0-claas-nginx
 spec:
   selector:
-    app: tenant0-app22-httpd
+    app: tenant0-claas-nginx
   ports:
     - name: http
       port: 80

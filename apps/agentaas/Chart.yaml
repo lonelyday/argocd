@@ -1,0 +1,14 @@
+# agentaas: second test application, rolled out independently of claas and aiiaas.
+#
+# It is a plain Apache httpd Deployment without hooks. Its only purpose is to prove that the
+# pipeline starts it as a separate service.
+# The wave is NOT defined here: it is set per run in the "apps" parameter of the PipelineRun.
+#
+# Image: registry.redhat.io/rhel9/redis-7 would need a pull secret, so the anonymous
+# ubi9/httpd-24 from registry.access.redhat.com is used as the "second service".
+apiVersion: v2
+name: tenant0-agentaas
+description: Test application agentaas - one Apache httpd Deployment with readiness, liveness and startup probes. Independent service.
+type: application
+version: 0.1.0
+appVersion: "2.4"

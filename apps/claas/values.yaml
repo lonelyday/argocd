@@ -1,4 +1,4 @@
-# Values of the app21 chart. Edit them BEFORE the chart is deployed.
+# Values of the claas chart. Edit them BEFORE the chart is deployed.
 
 # Image used by the nginx Deployment AND by the PostSync health check (it contains curl).
 # Failure test (tag v38): set a tag that does not exist, e.g. :v0-does-not-exist, and the pods end in ImagePullBackOff.
@@ -16,7 +16,7 @@ presync:
   sleepSeconds: 10
   # Exit code of the PreSync hook. 0 = success; any other value fails the operation
   # before the Sync phase starts (no Deployment is created or changed).
-  exitCode: 1
+  exitCode: 0
 
 postsync:
   # How many times the health check calls the Service before it gives up.

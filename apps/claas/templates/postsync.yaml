@@ -1,4 +1,4 @@
-# app21, PostSync hook: runs after the Sync phase has finished. It health-checks the nginx
+# claas, PostSync hook: runs after the Sync phase has finished. It health-checks the nginx
 # Service: it calls GET <path> up to .Values.postsync.attempts times and exits 0 on the first
 # HTTP 200, or 1 when no attempt succeeded.
 #
@@ -18,7 +18,7 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: tenant0-app21-postsync
+  name: tenant0-claas-postsync
   annotations:
     argocd.argoproj.io/hook: PostSync
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
@@ -39,26 +39,26 @@ spec:
           command: ["/bin/sh", "-c"]
           env:
             - name: URL
-              value: http://tenant0-app21-nginx.{{ .Release.Namespace }}.svc{{ .Values.postsync.path }}
+              value: http://tenant0-claas-nginx.{{ .Release.Namespace }}.svc{{ .Values.postsync.path }}
             - name: ATTEMPTS
               value: {{ .Values.postsync.attempts | quote }}
             - name: INTERVAL
               value: {{ .Values.postsync.intervalSeconds | quote }}
           args:
             - |
-              echo "$(date -u +%H:%M:%S) tenant0 app21 chart {{ .Chart.Version }} POSTSYNC START ${URL}"
+              echo "$(date -u +%H:%M:%S) tenant0 claas chart {{ .Chart.Version }} POSTSYNC START ${URL}"
               i=1
               while [ "$i" -le "$ATTEMPTS" ]; do
                 code="$(curl -s -o /dev/null -m 3 -w '%{http_code}' "$URL" || true)"
                 echo "$(date -u +%H:%M:%S) attempt $i/$ATTEMPTS -> HTTP ${code}"
                 if [ "$code" = "200" ]; then
-                  echo "$(date -u +%H:%M:%S) tenant0 app21 chart {{ .Chart.Version }} POSTSYNC END (healthy)"
+                  echo "$(date -u +%H:%M:%S) tenant0 claas chart {{ .Chart.Version }} POSTSYNC END (healthy)"
                   exit 0
                 fi
                 i=$((i+1))
                 sleep "$INTERVAL"
               done
-              echo "$(date -u +%H:%M:%S) tenant0 app21 chart {{ .Chart.Version }} POSTSYNC END (UNHEALTHY)"
+              echo "$(date -u +%H:%M:%S) tenant0 claas chart {{ .Chart.Version }} POSTSYNC END (UNHEALTHY)"
               exit 1
           resources:
             requests: { cpu: 10m, memory: 16Mi }
