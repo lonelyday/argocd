@@ -30,6 +30,9 @@ spec:
           value: $(params.parent-name)
         - name: target-revision
           value: $(params.target-revision)
+        # Retry marker for children that failed at the current tag (see parent-sync-trigger).
+        - name: run-id
+          value: $(context.pipelineRun.name)
     - name: wait
       taskRef:
         name: parent-sync-wait

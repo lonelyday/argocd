@@ -4,16 +4,20 @@
 # get/list/watch/create/patch Applications in the namespace argocd. Nothing new is needed.
 #
 # Task "parent-sync-trigger": starts the sync of the PARENT Application with ONE patch that
-#   1. sets the helm parameter "version" to the git tag given to the pipeline, and
-#   2. adds "operation.sync", which is what makes the application-controller sync the parent.
-# The parent then renders the children with the new targetRevision and applies them wave by wave.
-# The children have automated sync, so each starts by itself when the parent applies its changed spec.
+#   1. sets the helm parameter "version" to the git tag given to the pipeline,
+#   2. sets "retry.<child>" = run id for every child that already runs this tag but is not
+#      Synced and Healthy (it failed earlier and the administrator has remediated), and
+#   3. adds "operation.sync", which is what makes the application-controller sync the parent.
+# The parent then renders the children and applies them wave by wave. Children have automated sync,
+# so each starts by itself when the parent applies its CHANGED spec: a new tag for a child that
+# is not on it yet, or the new retryId for a child that failed at the current tag.
+# Children that are already Synced and Healthy on the tag get no change, so they are not synced
+# again (spec FR-13: a service already at the target version is not upgraded again).
 #
 # The merge patch REPLACES the whole parameter list, so the task reads the current list from the
-# parent, changes only "version" and sends all parameters back.
-# The task does not change the parent when it already runs this tag and is Synced and Healthy
-# (result "unchanged" = true), because Argo CD starts no operation then and the wait task would
-# end with a timeout.
+# parent, rewrites "version" and all "retry.*", and sends every parameter back.
+# The task changes nothing when the parent already runs this tag and is Synced and Healthy
+# (result "unchanged" = true), because Argo CD starts no operation then.
 apiVersion: tekton.dev/v1
 kind: Task
 metadata:
@@ -25,12 +29,17 @@ spec:
       description: Name of the parent Application on the hub.
     - name: target-revision
       description: Git tag for the children. Written to the helm parameter "version" of the parent.
+    - name: run-id
+      description: Id of this run (the PipelineRun name). Written as retryId to children that must be retried.
     - name: hub-namespace
       description: Namespace of the parent Application on the hub.
       default: argocd
     - name: version-parameter
       description: Name of the helm parameter of the parent that carries the tag.
       default: version
+    - name: child-tag-parameter
+      description: Name of the helm parameter of a child that carries the tag it was deployed from.
+      default: gitRevision
   results:
     - name: started-at
       description: UTC timestamp taken before the patch. The wait task only accepts operations started after it.
@@ -49,10 +58,14 @@ spec:
           value: $(params.parent-name)
         - name: TARGET_REVISION
           value: $(params.target-revision)
+        - name: RUN_ID
+          value: $(params.run-id)
         - name: HUB_NAMESPACE
           value: $(params.hub-namespace)
         - name: VERSION_PARAM
           value: $(params.version-parameter)
+        - name: CHILD_TAG_PARAM
+          value: $(params.child-tag-parameter)
       script: |
         #!/usr/bin/env python3
         import json, os, re, ssl, sys, time, urllib.error, urllib.request
@@ -66,24 +79,23 @@ spec:
         NAME_RE = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
         REV_RE = re.compile(r"^[A-Za-z0-9._/-]{1,100}$")
         PARAM_RE = re.compile(r"^[A-Za-z][A-Za-z0-9._-]{0,62}$")
-        for var in ("PARENT_NAME", "HUB_NAMESPACE"):
+        for var in ("PARENT_NAME", "HUB_NAMESPACE", "RUN_ID"):
             if not NAME_RE.match(os.environ[var]):
                 print("ERROR: invalid value of", var); sys.exit(1)
         if not REV_RE.match(os.environ["TARGET_REVISION"]):
             print("ERROR: invalid target-revision"); sys.exit(1)
-        if not PARAM_RE.match(os.environ["VERSION_PARAM"]):
-            print("ERROR: invalid version-parameter"); sys.exit(1)
+        for var in ("VERSION_PARAM", "CHILD_TAG_PARAM"):
+            if not PARAM_RE.match(os.environ[var]):
+                print("ERROR: invalid value of", var); sys.exit(1)
 
         tag = os.environ["TARGET_REVISION"]
         pname = os.environ["VERSION_PARAM"]
-        url = (
-            "https://kubernetes.default.svc/apis/argoproj.io/v1alpha1/namespaces/%s/applications/%s"
-            % (os.environ["HUB_NAMESPACE"], os.environ["PARENT_NAME"])
-        )
+        ns = os.environ["HUB_NAMESPACE"]
+        base = "https://kubernetes.default.svc/apis/argoproj.io/v1alpha1/namespaces/%s/applications" % ns
 
-        def call(method, body=None, ctype="application/json"):
+        def call(method, name, body=None, ctype="application/json"):
             req = urllib.request.Request(
-                url,
+                base + "/" + name,
                 data=json.dumps(body).encode() if body is not None else None,
                 method=method,
                 headers={"Authorization": "Bearer " + token, "Content-Type": ctype},
@@ -93,7 +105,7 @@ spec:
                     return json.load(r)
             except urllib.error.HTTPError as e:
                 # The response body is the API status message; it contains no secrets.
-                print("%s failed: HTTP %s %s" % (method, e.code, e.read().decode()[:500]))
+                print("%s %s failed: HTTP %s %s" % (method, name, e.code, e.read().decode()[:500]))
                 sys.exit(1)
 
         def write(result, value):
@@ -106,7 +118,7 @@ spec:
                     return p.get("value")
             return None
 
-        app = call("GET")
+        app = call("GET", os.environ["PARENT_NAME"])
         spec = app["spec"]
         status = app.get("status", {})
         source = spec.get("source")
@@ -125,6 +137,7 @@ spec:
             sys.exit(1)
 
         # Idempotence: the parent already runs this tag, is Synced and Healthy -> nothing to do.
+        # Healthy parent means every child of every wave is Healthy (Application health check).
         compared = (status.get("sync", {}).get("comparedTo", {}).get("source", {})
                     .get("helm", {}).get("parameters"))
         if (status.get("sync", {}).get("status") == "Synced"
@@ -135,14 +148,42 @@ spec:
             sys.exit(0)
         write("$(results.unchanged.path)", "false")
 
-        # The merge patch replaces the whole list: keep every parameter, change only the tag.
-        params = [dict(p) for p in source.get("helm", {}).get("parameters", [])]
+        # Which children must be retried: they already track this tag (so the tag change gives
+        # them no new spec) but are not Synced and Healthy. A child that is Synced and Healthy
+        # is left alone, a child that does not track the tag yet gets it with the new spec.
+        retry = []
+        report = []
+        for r in status.get("resources", []):
+            if r.get("kind") != "Application":
+                continue
+            child = call("GET", r["name"])
+            cst = child.get("status", {})
+            c_tag = param(child["spec"]["source"].get("helm", {}).get("parameters"), os.environ["CHILD_TAG_PARAM"])
+            ok = cst.get("sync", {}).get("status") == "Synced" and cst.get("health", {}).get("status") == "Healthy"
+            if c_tag == tag and ok:
+                verdict = "already at %s, left alone" % tag
+            elif c_tag == tag:
+                verdict = "at %s but not Synced and Healthy, will be retried" % tag
+                retry.append(r["name"])
+            else:
+                verdict = "tracks %s, will move to %s" % (c_tag, tag)
+            report.append("  %-24s sync=%s health=%s: %s" % (
+                r["name"], cst.get("sync", {}).get("status", "-"), cst.get("health", {}).get("status", "-"), verdict))
+        print("Children:")
+        print("\n".join(report) or "  (none known yet)")
+
+        # The merge patch replaces the whole list: keep every parameter except the old retry.*,
+        # change the tag, add the new retry.* for the children that must be retried.
+        params = [dict(p) for p in source.get("helm", {}).get("parameters", [])
+                  if not p.get("name", "").startswith("retry.")]
         for p in params:
             if p.get("name") == pname:
                 p["value"] = tag
                 break
         else:
             params.append({"name": pname, "value": tag})
+        for name in retry:
+            params.append({"name": "retry." + name, "value": os.environ["RUN_ID"]})
 
         patch = {
             "spec": {"source": {"helm": {"parameters": params}}},
@@ -152,15 +193,18 @@ spec:
                 "sync": {"revision": source["targetRevision"], "prune": True},
             },
         }
-        call("PATCH", patch, "application/merge-patch+json")
-        print("Parent %s: %s=%s set, sync of revision %s triggered"
-              % (os.environ["PARENT_NAME"], pname, tag, source["targetRevision"]))
+        call("PATCH", os.environ["PARENT_NAME"], patch, "application/merge-patch+json")
+        print("Parent %s: %s=%s, retry=%s, sync of revision %s triggered"
+              % (os.environ["PARENT_NAME"], pname, tag, retry or "-", source["targetRevision"]))
 ---
 # Task "parent-sync-wait": waits for the result of the sync started by "parent-sync-trigger".
 # Success = a NEW operation (started after the trigger) with phase Succeeded, the parent Synced
 # and Healthy and comparing the requested tag. The parent is Healthy only when every child of
-# every wave is Healthy (the Application health check on the hub). A failed operation ends the
-# task with an error. There is no infinite wait.
+# every wave is Healthy (the Application health check on the hub).
+# Failure (stop and report, FR-08): the operation failed, or the parent became Degraded after the
+# operation finished (a child failed). The task prints the state of every child and exits with an
+# error. On timeout (FR-10) it also asks Argo CD to terminate a running operation, so that the
+# next waves do not start after the run was declared failed. There is no infinite wait.
 apiVersion: tekton.dev/v1
 kind: Task
 metadata:
@@ -215,7 +259,7 @@ spec:
           value: $(params.poll-seconds)
       script: |
         #!/usr/bin/env python3
-        import json, os, re, ssl, sys, time, urllib.request
+        import json, os, re, ssl, sys, time, urllib.error, urllib.request
 
         if os.environ["UNCHANGED"] == "true":
             print("Nothing was triggered (the parent already runs this tag): nothing to wait for")
@@ -232,19 +276,44 @@ spec:
         SA = "/var/run/secrets/kubernetes.io/serviceaccount"
         token = open(SA + "/token").read().strip()
         ctx = ssl.create_default_context(cafile=SA + "/ca.crt")
-        url = (
-            "https://kubernetes.default.svc/apis/argoproj.io/v1alpha1/namespaces/%s/applications/%s"
-            % (os.environ["HUB_NAMESPACE"], os.environ["PARENT_NAME"])
-        )
+        base = ("https://kubernetes.default.svc/apis/argoproj.io/v1alpha1/namespaces/%s/applications"
+                % os.environ["HUB_NAMESPACE"])
         since = os.environ["SINCE"]
         tag = os.environ["TARGET_REVISION"]
         pname = os.environ["VERSION_PARAM"]
         deadline = time.time() + int(os.environ["TIMEOUT_SECONDS"])
 
-        while True:
-            req = urllib.request.Request(url, headers={"Authorization": "Bearer " + token})
+        def call(method, name, body=None, ctype="application/json"):
+            req = urllib.request.Request(
+                base + "/" + name,
+                data=json.dumps(body).encode() if body is not None else None,
+                method=method,
+                headers={"Authorization": "Bearer " + token, "Content-Type": ctype},
+            )
             with urllib.request.urlopen(req, context=ctx, timeout=30) as r:
-                st = json.load(r).get("status", {})
+                return json.load(r)
+
+        def report(app):
+            # State of every child (FR-08: failing step, cause, state of every service).
+            print("State of the children:")
+            for r in app.get("status", {}).get("resources", []):
+                if r.get("kind") != "Application":
+                    continue
+                try:
+                    c = call("GET", r["name"])
+                except urllib.error.HTTPError:
+                    print("  %-24s (cannot read)" % r["name"]); continue
+                st = c.get("status", {})
+                op = st.get("operationState", {})
+                print("  %-24s sync=%s health=%s op=%s" % (
+                    r["name"], st.get("sync", {}).get("status", "-"),
+                    st.get("health", {}).get("status", "-"), op.get("phase", "-")))
+                if op.get("phase") in ("Failed", "Error"):
+                    print("    cause: %s" % op.get("message", "")[:300])
+
+        while True:
+            app = call("GET", os.environ["PARENT_NAME"])
+            st = app.get("status", {})
             op = st.get("operationState", {})
             phase = op.get("phase", "-")
             sync = st.get("sync", {}).get("status", "-")
@@ -257,11 +326,23 @@ spec:
             print("phase=%s sync=%s health=%s compared=%s fresh=%s" % (phase, sync, health, compared, fresh), flush=True)
             if fresh and phase in ("Failed", "Error"):
                 print("Sync of the parent failed:", op.get("message", ""))
-                sys.exit(1)
+                report(app); sys.exit(1)
             if fresh and phase == "Succeeded" and sync == "Synced" and health == "Healthy" and compared == tag:
                 print("Parent Synced and Healthy on %s (all waves finished)" % tag)
                 break
+            if fresh and phase == "Succeeded" and health == "Degraded":
+                print("The operation finished but the parent is Degraded: a child failed")
+                report(app); sys.exit(1)
             if time.time() > deadline:
                 print("Timeout waiting for the parent")
-                sys.exit(1)
+                if phase == "Running":
+                    # Stop Argo CD from starting the next waves after the run was declared failed.
+                    try:
+                        call("PATCH", os.environ["PARENT_NAME"],
+                             {"status": {"operationState": {"phase": "Terminating"}}},
+                             "application/merge-patch+json")
+                        print("Asked Argo CD to terminate the running operation")
+                    except urllib.error.HTTPError as e:
+                        print("Could not terminate the operation: HTTP", e.code)
+                report(app); sys.exit(1)
             time.sleep(int(os.environ["POLL_SECONDS"]))

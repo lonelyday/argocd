@@ -1,2 +1,11 @@
-# Set by the child Application (helm parameter) to the git tag it tracks.
+# Set by the child Application (helm parameters).
+# gitRevision: the git tag the child tracks (recorded in a ConfigMap).
 gitRevision: unset
+
+# Test gate (PreSync hook). Simulates "something on the cluster is not ready".
+# When enabled, the sync only starts if the administrator created, on the spoke, in the namespace
+# of the child, a ConfigMap "tekton-demo-gate" with the key open=true:
+#   kubectl -n <namespace> create configmap tekton-demo-gate --from-literal=open=true
+# Without it the hook fails and the operation of the child ends as Failed.
+gate:
+  enabled: false

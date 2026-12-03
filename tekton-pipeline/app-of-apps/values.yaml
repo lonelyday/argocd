@@ -1,6 +1,6 @@
 # DEFAULTS, so that "helm template" works by hand. The parent Application
 # (01-parent-application.yaml) overrides agent, repoURL and version as helm parameters.
-# The Tekton task "parent-sync-trigger" rewrites only "version" on every run.
+# The Tekton task "parent-sync-trigger" rewrites "version" and "retry.*" on every run.
 
 # Exact name of the agent (spoke) = spec.destination.name of every child.
 agent: spoke1-tenant0
@@ -11,6 +11,12 @@ repoURL: https://github.com/lonelyday/argocd.git
 # NOT committed to git.
 version: unset
 
+# Set by the pipeline on a re-run: retry.<child name> = id of the PipelineRun.
+# Only the children listed here get the extra helm parameter "retryId". Its only job is to change
+# the spec of a child that FAILED at the current tag, so that its auto-sync tries again.
+# Children that are already Synced and Healthy are not listed, so they are not touched again.
+retry: {}
+
 project: default
 
 # Children in the order of execution (lower wave first; the parent applies the next wave
@@ -19,8 +25,16 @@ project: default
 #   wave       sync-wave number.
 #   path       directory with the child chart, relative to the repository root.
 #   namespace  target namespace ON THE SPOKE (created by CreateNamespace=true).
+#   gate       optional, true = the child has the test PreSync gate hook (child-app/values.yaml).
 apps:
   - name: tekton-demo-child
     wave: 0
     path: tekton-pipeline/child-app
     namespace: tekton-demo
+  # Wave 1 with a gate: it fails until the administrator opens the gate, so the run stops here
+  # while the child of wave 0 is already upgraded. This is the re-run scenario of the spec (FR-13).
+  - name: tekton-demo-child-b
+    wave: 1
+    path: tekton-pipeline/child-app
+    namespace: tekton-demo-b
+    gate: true
