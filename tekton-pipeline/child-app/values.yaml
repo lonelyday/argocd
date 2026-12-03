@@ -1,0 +1,2 @@
+# Set by the child Application (helm parameter) to the git tag it tracks.
+gitRevision: unset

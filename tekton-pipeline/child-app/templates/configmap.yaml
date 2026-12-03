@@ -1,0 +1,8 @@
+# The deployed tag is visible on the spoke:
+#   kubectl -n tekton-demo get cm tekton-demo -o jsonpath='{.data.revision}'
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tekton-demo
+data:
+  revision: {{ .Values.gitRevision | quote }}

@@ -1,0 +1,6 @@
+# Parent chart of the tekton-pipeline demo. It renders the child Application(s) on the hub.
+apiVersion: v2
+name: tekton-demo-app-of-apps
+description: Parent (app-of-apps) of the tekton-pipeline demo. Renders child Applications ordered by sync-wave.
+type: application
+version: 0.1.0

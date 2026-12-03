@@ -1,0 +1,6 @@
+# Workload of the child Application: one ConfigMap that records the git tag it was deployed from.
+apiVersion: v2
+name: tekton-demo-child
+description: Minimal child workload of the tekton-pipeline demo (one ConfigMap).
+type: application
+version: 0.1.0

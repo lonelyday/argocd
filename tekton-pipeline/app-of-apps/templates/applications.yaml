@@ -1,0 +1,48 @@
+# Child Applications. They live on the HUB (namespace argocd). The parent Application that renders
+# this chart is reconciled by the application-controller on the hub, which applies the children
+# wave by wave and waits for each wave to be Healthy (needs the Application health check,
+# bootstrap/argocd-cm-health-check.yaml).
+#
+# Each child is handled by the argocd-agent, NOT by the hub controller:
+#   - spec.destination.name = agent -> the principal routes it to that agent;
+#   - label argocd-agent=true       -> required by principal.label-selector.
+#
+# Children MUST have automated sync. It is the trigger: when the parent applies a changed
+# child spec (new targetRevision), the child syncs by itself. Without it the child stays in
+# "waiting for first sync" and the parent waits forever.
+{{- range .Values.apps }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: {{ .name }}
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ .wave | quote }}
+  labels:
+    argocd-agent: "true"
+    tenant0/app: {{ .name | quote }}
+spec:
+  project: {{ $.Values.project }}
+  source:
+    repoURL: {{ $.Values.repoURL }}
+    # The git tag given to the pipeline. Changing it is what starts the upgrade of the child.
+    targetRevision: {{ $.Values.version }}
+    path: {{ .path }}
+    helm:
+      parameters:
+        # A change of targetRevision alone does not start an operation when the rendered
+        # manifests are identical. This parameter lands in the child ConfigMap, so every
+        # new tag changes the manifests.
+        - name: gitRevision
+          value: {{ $.Values.version | quote }}
+  destination:
+    name: {{ $.Values.agent }}
+    namespace: {{ .namespace }}
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+{{- end }}

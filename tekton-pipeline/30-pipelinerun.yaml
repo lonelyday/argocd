@@ -1,0 +1,28 @@
+# Starts the pipeline "tekton-demo-parent-sync". Create (not apply: generateName) with:
+#   kubectl create -f tekton-pipeline/30-pipelinerun.yaml
+#
+# The tag is the ONLY thing that changes between runs, and it is not stored in git other than as
+# the tag itself. Before the run, create and push it:
+#   git tag tekton-demo-v1 && git push origin tekton-demo-v1
+# The tag must contain tekton-pipeline/child-app. The parent chart is read from "main"
+# (targetRevision of the parent), so tekton-pipeline/app-of-apps must be pushed to main first.
+apiVersion: tekton.dev/v1
+kind: PipelineRun
+metadata:
+  generateName: tekton-demo-parent-sync-
+  namespace: tenant0-pipeline
+spec:
+  pipelineRef:
+    name: tekton-demo-parent-sync
+  taskRunTemplate:
+    serviceAccountName: tenant0-pipeline
+  # Upper bound for the whole run, so a stuck sync does not wait forever.
+  timeouts:
+    pipeline: 20m
+  params:
+    - name: parent-name
+      value: tekton-demo-parent
+    - name: target-revision
+      value: tekton-demo-v1
+    - name: wait-timeout-seconds
+      value: "600"

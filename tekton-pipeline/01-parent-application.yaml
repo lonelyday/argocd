@@ -1,0 +1,52 @@
+# Parent Application (app-of-apps) of the tekton-pipeline demo. Apply it ONCE on the hub:
+#   kubectl apply -f tekton-pipeline/01-parent-application.yaml
+#
+# It has NO syncPolicy.automated: Argo CD compares it, but deploys nothing. The only thing that
+# starts a sync is the Tekton task "parent-sync-trigger" (10-tasks.yaml). Because the Application
+# is created without any "operation", an initial OutOfSync / Missing state is expected.
+#
+# The git tag of the children is NOT stored in git. The task rewrites the helm parameter "version"
+# on every run. The value below is only a placeholder.
+#
+# Requirements on the hub:
+#   - the chart path (tekton-pipeline/app-of-apps) and the child path (tekton-pipeline/child-app)
+#     are pushed to the repository: the chart to "main" (targetRevision below), the child to the tag
+#     given to the pipeline;
+#   - the health check for argoproj.io/Application (bootstrap/argocd-cm-health-check.yaml),
+#     otherwise the parent does not wait for the children and the waves do not work;
+#   - the agent (spoke) is registered in Argo CD (argocd-agent), see app-of-apps-agent.
+#
+# The parent must NOT carry the label argocd-agent=true (the principal would try to send it
+# to an agent called "in-cluster").
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: tekton-demo-parent
+  namespace: argocd
+  labels:
+    app.kubernetes.io/managed-by: tekton-pipeline
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/lonelyday/argocd.git
+    # Revision of the PARENT chart. The trigger task syncs exactly this revision.
+    targetRevision: main
+    path: tekton-pipeline/app-of-apps
+    helm:
+      parameters:
+        # Agent (spoke) = spec.destination.name of every child.
+        - name: agent
+          value: spoke1-tenant0
+        - name: repoURL
+          value: https://github.com/lonelyday/argocd.git
+        # Git tag of the children. Rewritten by the task on every run.
+        - name: version
+          value: unset
+  # The parent is deployed to the HUB itself: its resources are the child Applications.
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  # No "automated" on purpose: this is what keeps the parent idle until the pipeline runs.
+  syncPolicy:
+    syncOptions:
+      - CreateNamespace=true

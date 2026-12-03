@@ -1,0 +1,47 @@
+# Pipeline "tekton-demo-parent-sync": one trigger, then wait.
+#
+#   trigger -> patches the parent Application (helm parameter "version" = target-revision, plus
+#              "operation.sync"), so the parent starts to sync.
+#   wait    -> waits until the parent is Synced and Healthy, i.e. every child of every wave is.
+#
+# The ORDER of the children is not defined here. It is the sync-wave of the children in
+# tekton-pipeline/app-of-apps/values.yaml, honoured by the application-controller on the hub.
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  name: tekton-demo-parent-sync
+  namespace: tenant0-pipeline
+spec:
+  params:
+    - name: parent-name
+      description: Name of the parent Application on the hub.
+      default: tekton-demo-parent
+    - name: target-revision
+      description: Git tag that the children track. It must exist in the repository and contain tekton-pipeline/child-app.
+    - name: wait-timeout-seconds
+      description: How long to wait for the whole sync (all waves).
+      default: "600"
+  tasks:
+    - name: trigger
+      taskRef:
+        name: parent-sync-trigger
+      params:
+        - name: parent-name
+          value: $(params.parent-name)
+        - name: target-revision
+          value: $(params.target-revision)
+    - name: wait
+      taskRef:
+        name: parent-sync-wait
+      params:
+        - name: parent-name
+          value: $(params.parent-name)
+        - name: target-revision
+          value: $(params.target-revision)
+        # Using results of "trigger" makes "wait" run after it, without runAfter.
+        - name: started-at
+          value: $(tasks.trigger.results.started-at)
+        - name: unchanged
+          value: $(tasks.trigger.results.unchanged)
+        - name: timeout-seconds
+          value: $(params.wait-timeout-seconds)

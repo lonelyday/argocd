@@ -1,0 +1,267 @@
+# Tasks of the tekton-pipeline demo.
+#
+# RBAC: the existing ServiceAccount tenant0-pipeline (pipeline/00-rbac.yaml) is enough. It may
+# get/list/watch/create/patch Applications in the namespace argocd. Nothing new is needed.
+#
+# Task "parent-sync-trigger": starts the sync of the PARENT Application with ONE patch that
+#   1. sets the helm parameter "version" to the git tag given to the pipeline, and
+#   2. adds "operation.sync", which is what makes the application-controller sync the parent.
+# The parent then renders the children with the new targetRevision and applies them wave by wave.
+# The children have automated sync, so each starts by itself when the parent applies its changed spec.
+#
+# The merge patch REPLACES the whole parameter list, so the task reads the current list from the
+# parent, changes only "version" and sends all parameters back.
+# The task does not change the parent when it already runs this tag and is Synced and Healthy
+# (result "unchanged" = true), because Argo CD starts no operation then and the wait task would
+# end with a timeout.
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: parent-sync-trigger
+  namespace: tenant0-pipeline
+spec:
+  params:
+    - name: parent-name
+      description: Name of the parent Application on the hub.
+    - name: target-revision
+      description: Git tag for the children. Written to the helm parameter "version" of the parent.
+    - name: hub-namespace
+      description: Namespace of the parent Application on the hub.
+      default: argocd
+    - name: version-parameter
+      description: Name of the helm parameter of the parent that carries the tag.
+      default: version
+  results:
+    - name: started-at
+      description: UTC timestamp taken before the patch. The wait task only accepts operations started after it.
+    - name: unchanged
+      description: '"true" when the parent already runs this tag and is Synced and Healthy. Nothing was triggered.'
+  steps:
+    - name: trigger
+      image: registry.access.redhat.com/ubi9/python-312-minimal:latest
+      securityContext:
+        runAsNonRoot: true
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: ["ALL"]
+      env:
+        - name: PARENT_NAME
+          value: $(params.parent-name)
+        - name: TARGET_REVISION
+          value: $(params.target-revision)
+        - name: HUB_NAMESPACE
+          value: $(params.hub-namespace)
+        - name: VERSION_PARAM
+          value: $(params.version-parameter)
+      script: |
+        #!/usr/bin/env python3
+        import json, os, re, ssl, sys, time, urllib.error, urllib.request
+
+        SA = "/var/run/secrets/kubernetes.io/serviceaccount"
+        token = open(SA + "/token").read().strip()
+        # TLS is verified against the cluster CA mounted in the pod.
+        ctx = ssl.create_default_context(cafile=SA + "/ca.crt")
+
+        # Allowlist validation of the values that end up in the URL and in the patch.
+        NAME_RE = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
+        REV_RE = re.compile(r"^[A-Za-z0-9._/-]{1,100}$")
+        PARAM_RE = re.compile(r"^[A-Za-z][A-Za-z0-9._-]{0,62}$")
+        for var in ("PARENT_NAME", "HUB_NAMESPACE"):
+            if not NAME_RE.match(os.environ[var]):
+                print("ERROR: invalid value of", var); sys.exit(1)
+        if not REV_RE.match(os.environ["TARGET_REVISION"]):
+            print("ERROR: invalid target-revision"); sys.exit(1)
+        if not PARAM_RE.match(os.environ["VERSION_PARAM"]):
+            print("ERROR: invalid version-parameter"); sys.exit(1)
+
+        tag = os.environ["TARGET_REVISION"]
+        pname = os.environ["VERSION_PARAM"]
+        url = (
+            "https://kubernetes.default.svc/apis/argoproj.io/v1alpha1/namespaces/%s/applications/%s"
+            % (os.environ["HUB_NAMESPACE"], os.environ["PARENT_NAME"])
+        )
+
+        def call(method, body=None, ctype="application/json"):
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(body).encode() if body is not None else None,
+                method=method,
+                headers={"Authorization": "Bearer " + token, "Content-Type": ctype},
+            )
+            try:
+                with urllib.request.urlopen(req, context=ctx, timeout=30) as r:
+                    return json.load(r)
+            except urllib.error.HTTPError as e:
+                # The response body is the API status message; it contains no secrets.
+                print("%s failed: HTTP %s %s" % (method, e.code, e.read().decode()[:500]))
+                sys.exit(1)
+
+        def write(result, value):
+            with open(result, "w") as f:
+                f.write(value)
+
+        def param(params, name):
+            for p in params or []:
+                if p.get("name") == name:
+                    return p.get("value")
+            return None
+
+        app = call("GET")
+        spec = app["spec"]
+        status = app.get("status", {})
+        source = spec.get("source")
+        if not source:
+            print("ERROR: the parent uses spec.sources (several sources); this task supports spec.source only")
+            sys.exit(1)
+        if spec.get("syncPolicy", {}).get("automated"):
+            print("WARNING: the parent has automated sync; the sync may start before the operation is set")
+
+        started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        write("$(results.started-at.path)", started)
+
+        # Never stack a second operation on a running one.
+        if app.get("operation") or status.get("operationState", {}).get("phase") == "Running":
+            print("ERROR: the parent has an operation in progress; wait for it and run again")
+            sys.exit(1)
+
+        # Idempotence: the parent already runs this tag, is Synced and Healthy -> nothing to do.
+        compared = (status.get("sync", {}).get("comparedTo", {}).get("source", {})
+                    .get("helm", {}).get("parameters"))
+        if (status.get("sync", {}).get("status") == "Synced"
+                and status.get("health", {}).get("status") == "Healthy"
+                and param(compared, pname) == tag):
+            print("Parent already runs %s and is Synced and Healthy: unchanged, nothing triggered" % tag)
+            write("$(results.unchanged.path)", "true")
+            sys.exit(0)
+        write("$(results.unchanged.path)", "false")
+
+        # The merge patch replaces the whole list: keep every parameter, change only the tag.
+        params = [dict(p) for p in source.get("helm", {}).get("parameters", [])]
+        for p in params:
+            if p.get("name") == pname:
+                p["value"] = tag
+                break
+        else:
+            params.append({"name": pname, "value": tag})
+
+        patch = {
+            "spec": {"source": {"helm": {"parameters": params}}},
+            "operation": {
+                "initiatedBy": {"username": "tekton"},
+                # Revision of the PARENT chart (not the tag of the children).
+                "sync": {"revision": source["targetRevision"], "prune": True},
+            },
+        }
+        call("PATCH", patch, "application/merge-patch+json")
+        print("Parent %s: %s=%s set, sync of revision %s triggered"
+              % (os.environ["PARENT_NAME"], pname, tag, source["targetRevision"]))
+---
+# Task "parent-sync-wait": waits for the result of the sync started by "parent-sync-trigger".
+# Success = a NEW operation (started after the trigger) with phase Succeeded, the parent Synced
+# and Healthy and comparing the requested tag. The parent is Healthy only when every child of
+# every wave is Healthy (the Application health check on the hub). A failed operation ends the
+# task with an error. There is no infinite wait.
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: parent-sync-wait
+  namespace: tenant0-pipeline
+spec:
+  params:
+    - name: parent-name
+      description: Name of the parent Application on the hub.
+    - name: target-revision
+      description: Git tag that the parent must compare.
+    - name: started-at
+      description: Result "started-at" of the trigger task.
+    - name: unchanged
+      description: Result "unchanged" of the trigger task. "true" = nothing was triggered, nothing to wait for.
+    - name: hub-namespace
+      description: Namespace of the parent Application on the hub.
+      default: argocd
+    - name: version-parameter
+      description: Name of the helm parameter of the parent that carries the tag.
+      default: version
+    - name: timeout-seconds
+      description: Maximum time to wait (no infinite waits).
+      default: "600"
+    - name: poll-seconds
+      description: Pause between status checks.
+      default: "5"
+  steps:
+    - name: wait
+      image: registry.access.redhat.com/ubi9/python-312-minimal:latest
+      securityContext:
+        runAsNonRoot: true
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: ["ALL"]
+      env:
+        - name: PARENT_NAME
+          value: $(params.parent-name)
+        - name: TARGET_REVISION
+          value: $(params.target-revision)
+        - name: SINCE
+          value: $(params.started-at)
+        - name: UNCHANGED
+          value: $(params.unchanged)
+        - name: HUB_NAMESPACE
+          value: $(params.hub-namespace)
+        - name: VERSION_PARAM
+          value: $(params.version-parameter)
+        - name: TIMEOUT_SECONDS
+          value: $(params.timeout-seconds)
+        - name: POLL_SECONDS
+          value: $(params.poll-seconds)
+      script: |
+        #!/usr/bin/env python3
+        import json, os, re, ssl, sys, time, urllib.request
+
+        if os.environ["UNCHANGED"] == "true":
+            print("Nothing was triggered (the parent already runs this tag): nothing to wait for")
+            sys.exit(0)
+
+        NAME_RE = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
+        for var in ("PARENT_NAME", "HUB_NAMESPACE"):
+            if not NAME_RE.match(os.environ[var]):
+                print("ERROR: invalid value of", var); sys.exit(1)
+        for var, rx in (("TIMEOUT_SECONDS", r"^[0-9]{1,5}$"), ("POLL_SECONDS", r"^[0-9]{1,3}$")):
+            if not re.match(rx, os.environ[var]):
+                print("ERROR: invalid value of", var); sys.exit(1)
+
+        SA = "/var/run/secrets/kubernetes.io/serviceaccount"
+        token = open(SA + "/token").read().strip()
+        ctx = ssl.create_default_context(cafile=SA + "/ca.crt")
+        url = (
+            "https://kubernetes.default.svc/apis/argoproj.io/v1alpha1/namespaces/%s/applications/%s"
+            % (os.environ["HUB_NAMESPACE"], os.environ["PARENT_NAME"])
+        )
+        since = os.environ["SINCE"]
+        tag = os.environ["TARGET_REVISION"]
+        pname = os.environ["VERSION_PARAM"]
+        deadline = time.time() + int(os.environ["TIMEOUT_SECONDS"])
+
+        while True:
+            req = urllib.request.Request(url, headers={"Authorization": "Bearer " + token})
+            with urllib.request.urlopen(req, context=ctx, timeout=30) as r:
+                st = json.load(r).get("status", {})
+            op = st.get("operationState", {})
+            phase = op.get("phase", "-")
+            sync = st.get("sync", {}).get("status", "-")
+            health = st.get("health", {}).get("status", "-")
+            params = (st.get("sync", {}).get("comparedTo", {}).get("source", {})
+                      .get("helm", {}).get("parameters")) or []
+            compared = next((p.get("value") for p in params if p.get("name") == pname), None)
+            # An operation left over from an earlier run must not be accepted.
+            fresh = op.get("startedAt", "") >= since
+            print("phase=%s sync=%s health=%s compared=%s fresh=%s" % (phase, sync, health, compared, fresh), flush=True)
+            if fresh and phase in ("Failed", "Error"):
+                print("Sync of the parent failed:", op.get("message", ""))
+                sys.exit(1)
+            if fresh and phase == "Succeeded" and sync == "Synced" and health == "Healthy" and compared == tag:
+                print("Parent Synced and Healthy on %s (all waves finished)" % tag)
+                break
+            if time.time() > deadline:
+                print("Timeout waiting for the parent")
+                sys.exit(1)
+            time.sleep(int(os.environ["POLL_SECONDS"]))

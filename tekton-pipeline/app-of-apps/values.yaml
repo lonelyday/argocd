@@ -1,0 +1,26 @@
+# DEFAULTS, so that "helm template" works by hand. The parent Application
+# (01-parent-application.yaml) overrides agent, repoURL and version as helm parameters.
+# The Tekton task "parent-sync-trigger" rewrites only "version" on every run.
+
+# Exact name of the agent (spoke) = spec.destination.name of every child.
+agent: spoke1-tenant0
+
+repoURL: https://github.com/lonelyday/argocd.git
+
+# Git TAG tracked by the children. Set by the pipeline (parameter target-revision),
+# NOT committed to git.
+version: unset
+
+project: default
+
+# Children in the order of execution (lower wave first; the parent applies the next wave
+# only after every child of the previous wave is Healthy).
+#   name       Application name on the hub.
+#   wave       sync-wave number.
+#   path       directory with the child chart, relative to the repository root.
+#   namespace  target namespace ON THE SPOKE (created by CreateNamespace=true).
+apps:
+  - name: tekton-demo-child
+    wave: 0
+    path: tekton-pipeline/child-app
+    namespace: tekton-demo
