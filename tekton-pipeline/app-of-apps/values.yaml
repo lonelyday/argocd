@@ -27,7 +27,7 @@ project: default
 #   namespace  target namespace ON THE SPOKE (created by CreateNamespace=true).
 #   gate       optional, true = the child has the test PreSync gate hook (child-app/values.yaml).
 apps:
-  - name: tekton-demo-child
+  - name: tekton-demo-child-a
     wave: 0
     path: tekton-pipeline/child-app
     namespace: tekton-demo

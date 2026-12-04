@@ -93,7 +93,7 @@ spec:
         ns = os.environ["HUB_NAMESPACE"]
         base = "https://kubernetes.default.svc/apis/argoproj.io/v1alpha1/namespaces/%s/applications" % ns
 
-        def call(method, name, body=None, ctype="application/json"):
+        def call(method, name, body=None, ctype="application/json", missing_ok=False):
             req = urllib.request.Request(
                 base + "/" + name,
                 data=json.dumps(body).encode() if body is not None else None,
@@ -104,6 +104,8 @@ spec:
                 with urllib.request.urlopen(req, context=ctx, timeout=30) as r:
                     return json.load(r)
             except urllib.error.HTTPError as e:
+                if e.code == 404 and missing_ok:
+                    return None
                 # The response body is the API status message; it contains no secrets.
                 print("%s %s failed: HTTP %s %s" % (method, name, e.code, e.read().decode()[:500]))
                 sys.exit(1)
@@ -156,7 +158,11 @@ spec:
         for r in status.get("resources", []):
             if r.get("kind") != "Application":
                 continue
-            child = call("GET", r["name"])
+            child = call("GET", r["name"], missing_ok=True)
+            if child is None:
+                # Listed by the parent but not created yet (a new child of this tag).
+                report.append("  %-24s does not exist yet, will be created" % r["name"])
+                continue
             cst = child.get("status", {})
             c_tag = param(child["spec"]["source"].get("helm", {}).get("parameters"), os.environ["CHILD_TAG_PARAM"])
             ok = cst.get("sync", {}).get("status") == "Synced" and cst.get("health", {}).get("status") == "Healthy"
@@ -293,6 +299,22 @@ spec:
             with urllib.request.urlopen(req, context=ctx, timeout=30) as r:
                 return json.load(r)
 
+        def failed_children(app):
+            # A child whose operation FAILED after this run started. A stale Degraded left by an
+            # earlier run is not a failure of this run: the child may still be retrying.
+            bad = []
+            for r in app.get("status", {}).get("resources", []):
+                if r.get("kind") != "Application":
+                    continue
+                try:
+                    c = call("GET", r["name"])
+                except urllib.error.HTTPError:
+                    continue
+                cop = c.get("status", {}).get("operationState", {})
+                if cop.get("startedAt", "") >= since and cop.get("phase") in ("Failed", "Error"):
+                    bad.append(r["name"])
+            return bad
+
         def report(app):
             # State of every child (FR-08: failing step, cause, state of every service).
             print("State of the children:")
@@ -330,9 +352,11 @@ spec:
             if fresh and phase == "Succeeded" and sync == "Synced" and health == "Healthy" and compared == tag:
                 print("Parent Synced and Healthy on %s (all waves finished)" % tag)
                 break
-            if fresh and phase == "Succeeded" and health == "Degraded":
-                print("The operation finished but the parent is Degraded: a child failed")
-                report(app); sys.exit(1)
+            if fresh and phase == "Succeeded":
+                bad = failed_children(app)
+                if bad:
+                    print("A child failed in this run:", ", ".join(bad))
+                    report(app); sys.exit(1)
             if time.time() > deadline:
                 print("Timeout waiting for the parent")
                 if phase == "Running":
