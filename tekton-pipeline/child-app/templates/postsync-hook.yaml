@@ -27,6 +27,10 @@ spec:
               echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] PostSync hook started for release '{{ .Release.Name }}' (revision '{{ .Values.gitRevision }}')"
               echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] Simulating application smoke tests and health checks..."
               sleep 1
+              if [ "{{ .Values.postsync.exitCode | default 0 }}" != "0" ]; then
+                echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] PostSync smoke tests failed! HTTP probe /healthz returned 503 Service Unavailable."
+                exit {{ .Values.postsync.exitCode | default 1 }}
+              fi
               echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] PostSync hook completed successfully. Service verified Healthy."
               exit 0
           securityContext:

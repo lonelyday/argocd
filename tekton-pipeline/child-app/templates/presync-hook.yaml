@@ -27,6 +27,10 @@ spec:
               echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] PreSync hook started for release '{{ .Release.Name }}' (revision '{{ .Values.gitRevision }}')"
               echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] Simulating pre-flight validation and DB migration..."
               sleep 1
+              if [ "{{ .Values.presync.exitCode | default 0 }}" != "0" ]; then
+                echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] PreSync hook failed: database migration error."
+                exit {{ .Values.presync.exitCode | default 1 }}
+              fi
               echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] PreSync hook completed successfully."
               exit 0
           securityContext:
