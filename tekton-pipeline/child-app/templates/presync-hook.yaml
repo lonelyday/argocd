@@ -1,0 +1,45 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-presync
+  annotations:
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+  labels:
+    sovereigncore.ibm.com/upgrade-role: "hook"
+    sovereigncore.ibm.com/upgrade-step: "presync"
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 120
+  template:
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: presync-step
+          image: registry.access.redhat.com/ubi9/ubi-minimal:latest
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] PreSync hook started for release '{{ .Release.Name }}' (revision '{{ .Values.gitRevision }}')"
+              echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] Simulating pre-flight validation and DB migration..."
+              sleep 1
+              echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] PreSync hook completed successfully."
+              exit 0
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
