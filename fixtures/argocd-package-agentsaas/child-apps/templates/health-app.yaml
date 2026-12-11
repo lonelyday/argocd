@@ -15,6 +15,10 @@ spec:
     repoURL: {{ .Values.repoURL }}
     targetRevision: {{ .Values.targetRevision }}
     path: tekton-pipeline/child-app
+    helm:
+      parameters:
+        - name: postsync.exitCode
+          value: {{ .Values.postsync.exitCode | default "0" | quote }}
   destination:
     server: {{ .Values.server }}
     namespace: {{ .Values.destinationNamespace }}

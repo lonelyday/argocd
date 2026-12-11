@@ -4,4 +4,6 @@ server: https://kubernetes.default.svc
 destinationNamespace: tenant0-agentsaas
 statusConfigMap:
   name: tenant0-upgrade-status-agentsaas
-  namespace: agentsaas-system
+  namespace: tenant0-agentsaas
+postsync:
+  exitCode: 0
