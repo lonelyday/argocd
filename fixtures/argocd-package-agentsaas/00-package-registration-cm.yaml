@@ -17,6 +17,6 @@ data:
     type: argocd
     statusConfigMap:
       name: tenant0-upgrade-status-agentsaas
-      namespace: agentsaas-system
+      namespace: tenant0-agentsaas
     argocd:
       appOfApps: agentsaas-upgrade-parent
