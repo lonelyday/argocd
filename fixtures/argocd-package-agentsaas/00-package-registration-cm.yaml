@@ -1,0 +1,22 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tenant0-upgrade-package-agentsaas
+  namespace: openshift-gitops
+  labels:
+    tenant0.sovereigncore.ibm.com/upgrade-package: "true"
+    sovereigncore.ibm.com/upgrade-package: "true"
+    sovereigncore.ibm.com/service: agentsaas
+    sovereigncore.ibm.com/bucket: remaining
+data:
+  package.yaml: |
+    schemaVersion: v1
+    service:
+      name: agentsaas
+      bucket: remaining
+    type: argocd
+    statusConfigMap:
+      name: tenant0-upgrade-status-agentsaas
+      namespace: agentsaas-system
+    argocd:
+      appOfApps: agentsaas-upgrade-parent

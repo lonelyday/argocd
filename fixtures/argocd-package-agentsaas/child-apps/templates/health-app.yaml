@@ -1,0 +1,26 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: agentsaas-upgrade-health
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+  labels:
+    sovereigncore.ibm.com/upgrade-role: "child-app"
+    sovereigncore.ibm.com/upgrade-step: "health"
+    sovereigncore.ibm.com/service: "agentsaas"
+spec:
+  project: default
+  source:
+    repoURL: {{ .Values.repoURL }}
+    targetRevision: {{ .Values.targetRevision }}
+    path: tekton-pipeline/child-app
+  destination:
+    server: {{ .Values.server }}
+    namespace: {{ .Values.destinationNamespace }}
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

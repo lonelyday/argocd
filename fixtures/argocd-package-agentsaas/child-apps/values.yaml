@@ -1,0 +1,7 @@
+repoURL: https://github.com/lonelyday/argocd.git
+targetRevision: main
+server: https://kubernetes.default.svc
+destinationNamespace: tenant0-agentsaas
+statusConfigMap:
+  name: tenant0-upgrade-status-agentsaas
+  namespace: agentsaas-system
