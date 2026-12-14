@@ -1,0 +1,53 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  generateName: {{ .Release.Name }}-postsync-
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation, HookSucceeded
+  labels:
+    sovereigncore.ibm.com/upgrade-role: "hook"
+    sovereigncore.ibm.com/upgrade-step: "postsync"
+    sovereigncore.ibm.com/service: "vmaas"
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 180
+  ttlSecondsAfterFinished: 120
+  template:
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: postsync-step
+          image: registry.access.redhat.com/ubi9/ubi-minimal:latest
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] [VMaaS PostSync] Started for release '{{ .Release.Name }}' (stage '{{ .Values.stage }}')"
+              echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] [VMaaS PostSync] Phase 1/3: Probing VM management API endpoint /api/v1/vms..."
+              sleep {{ div (.Values.delaySeconds | default 8) 3 | max 1 }}
+              echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] [VMaaS PostSync] Phase 2/3: Verifying VM overlay network attachments and CNI status..."
+              sleep {{ div (.Values.delaySeconds | default 8) 3 | max 1 }}
+              echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] [VMaaS PostSync] Phase 3/3: Confirming VM telemetry and metering metric collection resumption..."
+              sleep {{ div (.Values.delaySeconds | default 8) 3 | max 1 }}
+              if [ "{{ .Values.postsync.exitCode | default 0 }}" != "0" ]; then
+                echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] [VMaaS PostSync] PostSync health checks failed with exitCode {{ .Values.postsync.exitCode }}!"
+                exit {{ .Values.postsync.exitCode | default 1 }}
+              fi
+              echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] [VMaaS PostSync] Health verification completed successfully. VMaaS is Healthy."
+              exit 0
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi

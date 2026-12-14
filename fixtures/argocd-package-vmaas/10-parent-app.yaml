@@ -1,0 +1,26 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: vmaas-upgrade-parent
+  namespace: openshift-gitops
+  labels:
+    sovereigncore.ibm.com/upgrade-package: "true"
+    sovereigncore.ibm.com/service: "vmaas"
+    sovereigncore.ibm.com/bucket: "remaining"
+  annotations:
+    argocd.argoproj.io/skip-reconcile: "true"
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/lonelyday/argocd.git
+    targetRevision: main
+    path: fixtures/argocd-package-vmaas/child-apps
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: openshift-gitops
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

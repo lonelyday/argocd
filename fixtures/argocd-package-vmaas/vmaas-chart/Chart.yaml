@@ -1,0 +1,6 @@
+apiVersion: v2
+name: vmaas-stage-chart
+description: Stage chart executed by VMaaS child applications with simulated delays and status updates
+type: application
+version: 1.0.0
+appVersion: "1.0.0"

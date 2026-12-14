@@ -1,0 +1,13 @@
+repoURL: https://github.com/lonelyday/argocd.git
+targetRevision: main
+server: https://kubernetes.default.svc
+destinationNamespace: tenant0-vmaas
+statusConfigMap:
+  name: tenant0-upgrade-status-vmaas
+  namespace: tenant0-vmaas
+precheckDelay: 8
+healthDelay: 8
+postsync:
+  exitCode: 0
+presync:
+  exitCode: 0

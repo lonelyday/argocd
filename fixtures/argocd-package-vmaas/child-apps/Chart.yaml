@@ -1,0 +1,6 @@
+apiVersion: v2
+name: vmaas-child-apps
+description: Helm chart defining the 3 mandatory child applications (PRECHECK, UPGRADE, HEALTH) for VMaaS
+type: application
+version: 1.0.0
+appVersion: "1.0.0"

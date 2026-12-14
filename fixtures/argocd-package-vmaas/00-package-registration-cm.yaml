@@ -1,0 +1,22 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tenant0-upgrade-package-vmaas
+  namespace: openshift-gitops
+  labels:
+    tenant0.sovereigncore.ibm.com/upgrade-package: "true"
+    sovereigncore.ibm.com/upgrade-package: "true"
+    sovereigncore.ibm.com/service: vmaas
+    sovereigncore.ibm.com/bucket: remaining
+data:
+  package.yaml: |
+    schemaVersion: v1
+    service:
+      name: vmaas
+      bucket: remaining
+    type: argocd
+    statusConfigMap:
+      name: tenant0-upgrade-status-vmaas
+      namespace: tenant0-vmaas
+    argocd:
+      appOfApps: vmaas-upgrade-parent

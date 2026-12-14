@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: vmaas-service-workload
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: vmaas
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    sovereigncore.ibm.com/service: vmaas
+    sovereigncore.ibm.com/stage: {{ .Values.stage | default "UPGRADE" | quote }}
+data:
+  version: {{ .Values.gitRevision | default "v2.1.0-tenant0" | quote }}
+  service: "vmaas"
+  stage: {{ .Values.stage | default "UPGRADE" | quote }}
+  updatedAt: {{ now | date "2006-01-02T15:04:05Z" | quote }}

@@ -1,0 +1,8 @@
+service: vmaas
+stage: PRECHECK
+delaySeconds: 8
+gitRevision: v2.1.0-tenant0
+presync:
+  exitCode: 0
+postsync:
+  exitCode: 0

@@ -1,0 +1,32 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: vmaas-upgrade-upgrade
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  labels:
+    sovereigncore.ibm.com/upgrade-role: "child-app"
+    sovereigncore.ibm.com/upgrade-step: "upgrade"
+    sovereigncore.ibm.com/service: "vmaas"
+spec:
+  project: default
+  source:
+    repoURL: {{ .Values.repoURL }}
+    targetRevision: {{ .Values.targetRevision }}
+    path: fixtures/argocd-package-vmaas/vmaas-chart
+    helm:
+      parameters:
+        - name: stage
+          value: "UPGRADE"
+        - name: delaySeconds
+          value: "2"
+  destination:
+    server: {{ .Values.server }}
+    namespace: {{ .Values.destinationNamespace }}
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
