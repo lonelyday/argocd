@@ -1,3 +1,4 @@
+{{- if eq (.Values.stage | default "PRECHECK") "PRECHECK" }}
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -30,20 +31,11 @@ spec:
             - name: DB_PORT
               value: "5432"
             - name: DB_USER
-              valueFrom:
-                secretKeyRef:
-                  name: postgres-credentials
-                  key: POSTGRES_USER
+              value: {{ .Values.auth.username | quote }}
             - name: DB_PASS
-              valueFrom:
-                secretKeyRef:
-                  name: postgres-credentials
-                  key: POSTGRES_PASSWORD
+              value: {{ .Values.auth.password | quote }}
             - name: DB_NAME
-              valueFrom:
-                secretKeyRef:
-                  name: postgres-credentials
-                  key: POSTGRES_DB
+              value: {{ .Values.auth.database | quote }}
             - name: SIMULATE_EXIT_CODE
               value: {{ .Values.precheck.exitCode | default "0" | quote }}
             - name: SIMULATE_NO_INSTANCES
@@ -85,3 +77,4 @@ spec:
             limits:
               cpu: 100m
               memory: 64Mi
+{{- end }}
