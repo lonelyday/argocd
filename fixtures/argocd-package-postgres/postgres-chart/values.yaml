@@ -1,0 +1,36 @@
+service: postgres
+stage: PRECHECK
+delaySeconds: 5
+
+image:
+  repository: registry.access.redhat.com/ubi9/postgresql-15
+  # Fallback/standard image also compatible: postgres:15-alpine / postgres:16-alpine
+  tag: "1"
+  pullPolicy: IfNotPresent
+
+auth:
+  database: tenant0_db
+  username: tenant0_admin
+  password: "Tenant0SecurePassword123!"
+
+persistence:
+  enabled: true
+  size: 1Gi
+  accessMode: ReadWriteOnce
+  # storageClass: "" # leave empty for default StorageClass
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    cpu: 250m
+    memory: 256Mi
+
+precheck:
+  exitCode: "0"
+  simulateNoInstances: false
+
+health:
+  exitCode: "0"
+  simulateDataCorruption: false

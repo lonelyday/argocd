@@ -1,0 +1,6 @@
+apiVersion: v2
+name: postgres-chart
+description: PostgreSQL service instance for Tenant0 with real PVC, precheck, and health validation
+type: application
+version: 1.0.0
+appVersion: "16.1"

@@ -1,0 +1,6 @@
+apiVersion: v2
+name: postgres-child-apps
+description: ArgoCD App-of-Apps child applications for Tenant0 PostgreSQL Datastore upgrade
+type: application
+version: 1.0.0
+appVersion: "1.0.0"

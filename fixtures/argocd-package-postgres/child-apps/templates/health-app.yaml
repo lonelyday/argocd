@@ -1,0 +1,36 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: postgres-upgrade-health
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+  labels:
+    sovereigncore.ibm.com/upgrade-role: "child-app"
+    sovereigncore.ibm.com/upgrade-step: "health"
+    sovereigncore.ibm.com/service: "postgres"
+spec:
+  project: default
+  source:
+    repoURL: {{ .Values.repoURL }}
+    targetRevision: {{ .Values.targetRevision }}
+    path: fixtures/argocd-package-postgres/postgres-chart
+    helm:
+      parameters:
+        - name: stage
+          value: "HEALTH"
+        - name: delaySeconds
+          value: {{ .Values.healthDelay | default 5 | quote }}
+        - name: health.exitCode
+          value: {{ .Values.health.exitCode | default "0" | quote }}
+        - name: health.simulateDataCorruption
+          value: {{ .Values.health.simulateDataCorruption | default false | quote }}
+  destination:
+    server: {{ .Values.server }}
+    namespace: {{ .Values.destinationNamespace }}
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

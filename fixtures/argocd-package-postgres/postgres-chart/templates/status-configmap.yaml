@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tenant0-upgrade-status-postgres
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/managed-by: tenant0-upgrade-engine
+    tenant0.sovereign.ibm.com/service: postgres
+data:
+  inst-postgres-01: '{"service":"postgres","status":"{{ if and (eq (.Values.precheck.exitCode | default "0" | toString) "0") (eq (.Values.health.exitCode | default "0" | toString) "0") }}completed{{ else }}failed{{ end }}","stage":"{{ .Values.stage | default "HEALTH" }}","message":"{{ if eq (.Values.stage | default "HEALTH") "PRECHECK" }}{{ if eq (.Values.precheck.exitCode | default "0" | toString) "0" }}Database connectivity, disk space and pre-upgrade schema markers verified successfully{{ else }}Precheck verification failed: database probe returned error{{ end }}{{ else if eq (.Values.stage | default "HEALTH") "UPGRADE" }}StatefulSet image updated to {{ .Values.image.repository }}:{{ .Values.image.tag }}, pod synchronized{{ else }}{{ if eq (.Values.health.exitCode | default "0" | toString) "0" }}Post-upgrade health checks passed: data integrity verified, query latency nominal, metering active{{ else }}Health check failed: data integrity verification failed{{ end }}{{ end }}","lastTransitionTime":"{{ now | date "2006-01-02T15:04:05Z" }}"}'

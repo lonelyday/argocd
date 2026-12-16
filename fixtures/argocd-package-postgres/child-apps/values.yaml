@@ -1,0 +1,22 @@
+repoURL: https://github.com/lonelyday/argocd.git
+targetRevision: main
+server: https://kubernetes.default.svc
+destinationNamespace: tenant0-postgres
+
+# Timings and delays (seconds)
+precheckDelay: 5
+healthDelay: 5
+
+# Simulation flags for test scenarios
+# Set to non-zero (e.g. 1) to simulate hook failure
+precheck:
+  exitCode: 0
+  simulateNoInstances: false
+
+upgrade:
+  targetPostgresImage: "postgres:16-alpine"
+  targetVersion: "16.1"
+
+health:
+  exitCode: 0
+  simulateDataCorruption: false

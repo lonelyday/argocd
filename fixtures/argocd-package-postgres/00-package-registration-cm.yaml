@@ -1,0 +1,22 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tenant0-upgrade-package-postgres
+  namespace: openshift-gitops
+  labels:
+    tenant0.sovereigncore.ibm.com/upgrade-package: "true"
+    sovereigncore.ibm.com/upgrade-package: "true"
+    sovereigncore.ibm.com/service: postgres
+    sovereigncore.ibm.com/bucket: bucket0
+data:
+  package.yaml: |
+    schemaVersion: v1
+    service:
+      name: postgres
+      bucket: bucket0
+    type: argocd
+    statusConfigMap:
+      name: tenant0-upgrade-status-postgres
+      namespace: tenant0-postgres
+    argocd:
+      appOfApps: postgres-upgrade-parent

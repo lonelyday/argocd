@@ -1,0 +1,36 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: postgres-upgrade-precheck
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+  labels:
+    sovereigncore.ibm.com/upgrade-role: "child-app"
+    sovereigncore.ibm.com/upgrade-step: "precheck"
+    sovereigncore.ibm.com/service: "postgres"
+spec:
+  project: default
+  source:
+    repoURL: {{ .Values.repoURL }}
+    targetRevision: {{ .Values.targetRevision }}
+    path: fixtures/argocd-package-postgres/postgres-chart
+    helm:
+      parameters:
+        - name: stage
+          value: "PRECHECK"
+        - name: delaySeconds
+          value: {{ .Values.precheckDelay | default 5 | quote }}
+        - name: precheck.exitCode
+          value: {{ .Values.precheck.exitCode | default "0" | quote }}
+        - name: precheck.simulateNoInstances
+          value: {{ .Values.precheck.simulateNoInstances | default false | quote }}
+  destination:
+    server: {{ .Values.server }}
+    namespace: {{ .Values.destinationNamespace }}
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

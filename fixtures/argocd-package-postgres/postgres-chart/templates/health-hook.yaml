@@ -1,0 +1,87 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-health-hook
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation, HookSucceeded
+  labels:
+    sovereigncore.ibm.com/upgrade-role: "hook"
+    sovereigncore.ibm.com/upgrade-step: "health"
+    sovereigncore.ibm.com/service: "postgres"
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 180
+  ttlSecondsAfterFinished: 120
+  template:
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: health-step
+          image: registry.access.redhat.com/ubi9/ubi-minimal:latest
+          command: ["/bin/sh", "-c"]
+          env:
+            - name: DB_HOST
+              value: "postgres-db"
+            - name: DB_PORT
+              value: "5432"
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-credentials
+                  key: POSTGRES_USER
+            - name: DB_PASS
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-credentials
+                  key: POSTGRES_PASSWORD
+            - name: DB_NAME
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-credentials
+                  key: POSTGRES_DB
+            - name: SIMULATE_EXIT_CODE
+              value: {{ .Values.health.exitCode | default "0" | quote }}
+            - name: SIMULATE_CORRUPTION
+              value: {{ .Values.health.simulateDataCorruption | default false | quote }}
+          args:
+            - |
+              echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] [Postgres Health] Running post-upgrade health & data integrity verification..."
+              
+              if [ "$SIMULATE_EXIT_CODE" != "0" ]; then
+                echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] [ERROR] Simulated Health check failure triggered! (exitCode: $SIMULATE_EXIT_CODE)" >&2
+                exit $SIMULATE_EXIT_CODE
+              fi
+
+              if [ "$SIMULATE_CORRUPTION" = "true" ]; then
+                echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] [ERROR] Simulated data integrity check failed: checkpoint marker missing or corrupted!" >&2
+                exit 2
+              fi
+
+              echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] [Postgres Health] Phase 1/3: Probing database endpoint (postgres-db:5432)..."
+              sleep 2
+
+              echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] [Postgres Health] Phase 2/3: Verifying data persistence from PVC..."
+              sleep 2
+
+              echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] [Postgres Health] Phase 3/3: Running read/write transaction & metering health checks..."
+              sleep 1
+
+              echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] [Postgres Health] Health verification PASSED. Database is healthy, schema migrated, metering active."
+              exit 0
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
