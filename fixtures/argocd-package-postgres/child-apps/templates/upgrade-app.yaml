@@ -22,7 +22,7 @@ spec:
         - name: delaySeconds
           value: "2"
         - name: image.tag
-          value: {{ .Values.upgrade.targetVersion | default "16.1" | quote }}
+          value: {{ .Values.upgrade.targetVersion | default "latest" | quote }}
   destination:
     server: {{ .Values.server }}
     namespace: {{ .Values.destinationNamespace }}

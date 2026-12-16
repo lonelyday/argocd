@@ -14,8 +14,8 @@ precheck:
   simulateNoInstances: false
 
 upgrade:
-  targetPostgresImage: "postgres:16-alpine"
-  targetVersion: "16.1"
+  targetPostgresImage: "registry.access.redhat.com/ubi9/postgresql-15:latest"
+  targetVersion: "latest"
 
 health:
   exitCode: 0

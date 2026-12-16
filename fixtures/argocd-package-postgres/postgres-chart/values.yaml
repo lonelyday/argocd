@@ -5,7 +5,7 @@ delaySeconds: 5
 image:
   repository: registry.access.redhat.com/ubi9/postgresql-15
   # Fallback/standard image also compatible: postgres:15-alpine / postgres:16-alpine
-  tag: "1"
+  tag: "latest"
   pullPolicy: IfNotPresent
 
 auth:
