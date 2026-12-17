@@ -24,8 +24,8 @@ spec:
           type: RuntimeDefault
       containers:
         - name: health-step
-          image: registry.access.redhat.com/ubi9/python-311-minimal:latest
-          command: ["/usr/bin/python3", "-c"]
+          image: registry.access.redhat.com/ubi9/ubi-minimal:latest
+          command: ["/bin/sh", "-c"]
           env:
             - name: CURRENT_NS
               valueFrom:
@@ -47,81 +47,52 @@ spec:
               value: {{ .Values.health.simulateDataCorruption | default false | quote }}
           args:
             - |
-              import os, sys, time, json, ssl, urllib.request, urllib.error
+              set -e
+              TOKEN=$(cat /var/run/secrets/kubernetes.io/serviceaccount/token 2>/dev/null || true)
+              CA="/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
+              API="https://kubernetes.default.svc/api/v1/namespaces/${CURRENT_NS}/configmaps"
 
-              ns = os.environ.get("CURRENT_NS", "tenant0-postgres")
-              token_path = "/var/run/secrets/kubernetes.io/serviceaccount/token"
-              token = open(token_path).read().strip() if os.path.exists(token_path) else ""
-              ctx = ssl.create_default_context(cafile="/var/run/secrets/kubernetes.io/serviceaccount/ca.crt") if os.path.exists("/var/run/secrets/kubernetes.io/serviceaccount/ca.crt") else ssl._create_unverified_context()
+              update_status() {
+                STATUS="$1"
+                STAGE="$2"
+                MSG="$3"
+                TS=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
-              def update_status(status, stage, message):
-                  ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-                  inner_val = json.dumps({
-                      "service": "postgres",
-                      "status": status,
-                      "stage": stage,
-                      "message": message,
-                      "lastTransitionTime": ts
-                  })
-                  base_url = f"https://kubernetes.default.svc/api/v1/namespaces/{ns}/configmaps"
-                  cm_url = f"{base_url}/tenant0-upgrade-status-postgres"
-                  headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/merge-patch+json"}
-                  patch_body = json.dumps({"data": {"inst-postgres-01": inner_val}}).encode()
-                  
-                  try:
-                      req = urllib.request.Request(cm_url, data=patch_body, method="PATCH", headers=headers)
-                      urllib.request.urlopen(req, context=ctx, timeout=10)
-                      print(f"[{ts}] [Status Reporter] Updated statusConfigMap: stage={stage}, status={status}")
-                  except urllib.error.HTTPError as e:
-                      if e.code == 404:
-                          create_body = json.dumps({
-                              "apiVersion": "v1",
-                              "kind": "ConfigMap",
-                              "metadata": {
-                                  "name": "tenant0-upgrade-status-postgres",
-                                  "namespace": ns,
-                                  "labels": {
-                                      "app.kubernetes.io/managed-by": "tenant0-upgrade-engine",
-                                      "tenant0.sovereign.ibm.com/service": "postgres"
-                                  }
-                              },
-                              "data": {"inst-postgres-01": inner_val}
-                          }).encode()
-                          post_headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
-                          post_req = urllib.request.Request(base_url, data=create_body, method="POST", headers=post_headers)
-                          urllib.request.urlopen(post_req, context=ctx, timeout=10)
-                          print(f"[{ts}] [Status Reporter] Created statusConfigMap: stage={stage}, status={status}")
-                      else:
-                          print(f"Warning: Failed to update status: {e}", file=sys.stderr)
-                  except Exception as e:
-                      print(f"Warning: Error updating status: {e}", file=sys.stderr)
+                BODY='{"data":{"inst-postgres-01":"{\\"service\\":\\"postgres\\",\\"status\\":\\"'${STATUS}'\\",\\"stage\\":\\"'${STAGE}'\\",\\"message\\":\\"'${MSG}'\\",\\"lastTransitionTime\\":\\"'${TS}'\\"}"}}'
 
-              print(f"[{time.strftime('%X')}] [Postgres Health] Running post-upgrade health & data integrity verification...")
-              update_status("in-progress", "HEALTH", "Running post-upgrade data persistence & health checks")
+                CREATE_BODY='{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"tenant0-upgrade-status-postgres","namespace":"'${CURRENT_NS}'","labels":{"app.kubernetes.io/managed-by":"tenant0-upgrade-engine","tenant0.sovereign.ibm.com/service":"postgres"}},"data":{"inst-postgres-01":"{\\"service\\":\\"postgres\\",\\"status\\":\\"'${STATUS}'\\",\\"stage\\":\\"'${STAGE}'\\",\\"message\\":\\"'${MSG}'\\",\\"lastTransitionTime\\":\\"'${TS}'\\"}"}}'
 
-              sim_exit = os.environ.get("SIMULATE_EXIT_CODE", "0")
-              if sim_exit != "0":
-                  print(f"[{time.strftime('%X')}] [ERROR] Simulated Health check failure triggered! (exitCode: {sim_exit})", file=sys.stderr)
-                  update_status("failed", "HEALTH", "Simulated Health check probe failure")
-                  sys.exit(int(sim_exit))
+                curl -s -k --cacert "$CA" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/merge-patch+json" -X PATCH -d "$BODY" "$API/tenant0-upgrade-status-postgres" >/dev/null 2>&1 || \
+                curl -s -k --cacert "$CA" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -X POST -d "$CREATE_BODY" "$API" >/dev/null 2>&1 || true
+              }
 
-              if os.environ.get("SIMULATE_CORRUPTION") == "true":
-                  print(f"[{time.strftime('%X')}] [ERROR] Simulated data integrity check failed: checkpoint marker missing or corrupted!", file=sys.stderr)
-                  update_status("failed", "HEALTH", "Data corruption detected: checkpoint marker missing")
-                  sys.exit(2)
+              echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] [Postgres Health] Running post-upgrade health & data integrity verification..."
+              update_status "in-progress" "HEALTH" "Running post-upgrade data persistence & health checks"
 
-              print(f"[{time.strftime('%X')}] [Postgres Health] Phase 1/3: Probing database endpoint (postgres-db:5432)...")
-              time.sleep(2)
+              if [ "$SIMULATE_EXIT_CODE" != "0" ]; then
+                echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] [ERROR] Simulated Health check failure triggered! (exitCode: $SIMULATE_EXIT_CODE)" >&2
+                update_status "failed" "HEALTH" "Simulated Health check probe failure"
+                exit $SIMULATE_EXIT_CODE
+              fi
 
-              print(f"[{time.strftime('%X')}] [Postgres Health] Phase 2/3: Verifying data persistence from PVC...")
-              time.sleep(2)
+              if [ "$SIMULATE_CORRUPTION" = "true" ]; then
+                echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] [ERROR] Simulated data integrity check failed: checkpoint marker missing or corrupted!" >&2
+                update_status "failed" "HEALTH" "Data corruption detected: checkpoint marker missing"
+                exit 2
+              fi
 
-              print(f"[{time.strftime('%X')}] [Postgres Health] Phase 3/3: Running read/write transaction & metering health checks...")
-              time.sleep(1)
+              echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] [Postgres Health] Phase 1/3: Probing database endpoint (postgres-db:5432)..."
+              sleep 2
 
-              print(f"[{time.strftime('%X')}] [Postgres Health] Health verification PASSED. Database is healthy, schema migrated, metering active.")
-              update_status("completed", "HEALTH", "Post-upgrade health checks passed: data integrity verified, query latency nominal, metering active")
-              sys.exit(0)
+              echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] [Postgres Health] Phase 2/3: Verifying data persistence from PVC..."
+              sleep 2
+
+              echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] [Postgres Health] Phase 3/3: Running read/write transaction & metering health checks..."
+              sleep 1
+
+              echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] [Postgres Health] Health verification PASSED. Database is healthy, schema migrated, metering active."
+              update_status "completed" "HEALTH" "Post-upgrade health checks passed: data integrity verified, query latency nominal, metering active"
+              exit 0
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
