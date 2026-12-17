@@ -1,0 +1,658 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: tenant0-upgrade-argocd-runner-v1
+  namespace: openshift-pipelines
+  labels:
+    app.kubernetes.io/version: "1.0"
+    app.kubernetes.io/part-of: upgrade-pipeline
+  annotations:
+    tekton.dev/displayName: "tenant0-upgrade-argocd-runner-v1"
+    tekton.dev/pipelines.minVersion: "0.50.0"
+    tekton.dev/tags: upgrade,tenant0,runner,argocd
+    tekton.dev/categories: Platform
+spec:
+  description: >-
+    ArgoCD runner for ArgoCD-based tenant0 upgrade packages.
+    This Task is intended ONLY for the tenant0 upgrade framework; it is not a
+    general-purpose task and must not be used by other pipelines.
+
+    Discovers, triggers, and monitors execution of ArgoCD-based tenant0 upgrade
+    packages, validating synchronization and health convergence per service.
+  params:
+    - name: hub-namespace
+      description: Namespace on the Hub hosting the ArgoCD Applications (e.g. openshift-gitops).
+      type: string
+      default: openshift-gitops
+    - name: label-selector
+      description: Kubernetes label selector used to discover tenant0 upgrade packages.
+      type: string
+      default: "sovereigncore.ibm.com/upgrade-package=true"
+    - name: target-revision
+      description: Optional Git release tag or commit SHA. If empty, uses the revision already configured in the Application.
+      type: string
+      default: ""
+    - name: helm-parameters
+      description: Optional JSON map containing Helm parameter overrides (e.g. '{"global.env":"prod"}').
+      type: string
+      default: "{}"
+    - name: timeout-seconds
+      description: Maximum wait time in seconds before failing with timeout.
+      type: string
+      default: "600"
+    - name: poll-seconds
+      description: Status check interval in seconds during the wait loop.
+      type: string
+      default: "5"
+    - name: run-id
+      description: Parent PipelineRun identifier for audit trail and operation tracking.
+      type: string
+      default: ""
+    - name: BASE_IMAGE
+      description: "Base container image with python3"
+      type: string
+      default: "registry.access.redhat.com/ubi9/python-311-minimal:latest"
+  results:
+    - name: outcome
+      description: "Overall execution status: 'upgraded', 'nothing-to-do', or 'failed'."
+    - name: applied-revision
+      description: "Target Git revision requested and confirmed for the upgrade run."
+    - name: app-refs
+      description: "Comma-separated list of managed Application references (namespace/name)."
+    - name: package-report
+      type: array
+      description: "Structured JSON array reporting granular outcome, revision, and health per service."
+    - name: diagnostic-details
+      description: "Detailed diagnostic summary or failure cause for troubleshooting."
+    - name: discovered-apps
+      description: "Comma-separated list of discovered ArgoCD Application names."
+    - name: app-count
+      description: "Total number of discovered ArgoCD Applications."
+  steps:
+    - name: execute-and-monitor
+      image: $(params.BASE_IMAGE)
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: ["ALL"]
+      env:
+        - name: HUB_NAMESPACE
+          value: $(params.hub-namespace)
+        - name: LABEL_SELECTOR
+          value: $(params.label-selector)
+        - name: TARGET_REVISION
+          value: $(params.target-revision)
+        - name: HELM_PARAMS
+          value: $(params.helm-parameters)
+        - name: TIMEOUT_SECONDS
+          value: $(params.timeout-seconds)
+        - name: POLL_SECONDS
+          value: $(params.poll-seconds)
+        - name: RUN_ID
+          value: $(params.run-id)
+      script: |
+        #!/usr/bin/env python3
+        import json, os, re, ssl, sys, time, urllib.error, urllib.parse, urllib.request
+
+        # 1. Map static Tekton result file paths
+        result_paths = {
+            "outcome": "$(results.outcome.path)",
+            "applied-revision": "$(results.applied-revision.path)",
+            "app-refs": "$(results.app-refs.path)",
+            "package-report": "$(results.package-report.path)",
+            "diagnostic-details": "$(results.diagnostic-details.path)",
+            "discovered-apps": "$(results.discovered-apps.path)",
+            "app-count": "$(results.app-count.path)",
+        }
+
+        def write_result(name, value):
+            path = result_paths.get(name)
+            if not path:
+                print(f"Warning: Unknown result key '{name}'", file=sys.stderr)
+                return
+            try:
+                with open(path, "w") as f:
+                    f.write(str(value))
+            except Exception as err:
+                print(f"Warning: Failed to write result '{name}': {err}", file=sys.stderr)
+
+        # 2. Establish in-cluster Kubernetes API connection
+        sa_path = "/var/run/secrets/kubernetes.io/serviceaccount"
+        token = open(f"{sa_path}/token").read().strip()
+        ctx = ssl.create_default_context(cafile=f"{sa_path}/ca.crt")
+
+        hub_ns = os.environ["HUB_NAMESPACE"]
+        label_selector = os.environ["LABEL_SELECTOR"]
+        target_rev = os.environ["TARGET_REVISION"]
+        timeout_s = int(os.environ.get("TIMEOUT_SECONDS", "600"))
+        poll_s = int(os.environ.get("POLL_SECONDS", "5"))
+        run_id = os.environ.get("RUN_ID", "")
+
+        try:
+            extra_helm_params = json.loads(os.environ.get("HELM_PARAMS", "{}"))
+        except ValueError:
+            extra_helm_params = {}
+
+        # 3. Input validation
+        ns_pattern = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
+        rev_pattern = re.compile(r"^[A-Za-z0-9._/-]{1,100}$")
+        if not ns_pattern.match(hub_ns):
+            msg = f"Submission failure: Invalid hub-namespace '{hub_ns}'"
+            print(f"ERROR: {msg}", file=sys.stderr)
+            write_result("outcome", "failed")
+            write_result("applied-revision", "-")
+            write_result("package-report", "[]")
+            write_result("diagnostic-details", msg)
+            sys.exit(1)
+        if target_rev and not rev_pattern.match(target_rev):
+            msg = f"Submission failure: Invalid target-revision '{target_rev}'"
+            print(f"ERROR: {msg}", file=sys.stderr)
+            write_result("outcome", "failed")
+            write_result("applied-revision", "-")
+            write_result("package-report", "[]")
+            write_result("diagnostic-details", msg)
+            sys.exit(1)
+
+        api_base = f"https://kubernetes.default.svc/apis/argoproj.io/v1alpha1/namespaces/{hub_ns}/applications"
+        local_ns = open(f"{sa_path}/namespace").read().strip() if os.path.exists(f"{sa_path}/namespace") else os.environ.get("LOCAL_NAMESPACE", "openshift-pipelines")
+        cm_api_base = f"https://kubernetes.default.svc/api/v1/namespaces/{local_ns}/configmaps"
+
+        def api_call(method, url, body=None, ctype="application/json", log_error=True):
+            data = json.dumps(body).encode() if body is not None else None
+            headers = {"Authorization": f"Bearer {token}"}
+            if ctype:
+                headers["Content-Type"] = ctype
+            req = urllib.request.Request(url, data=data, method=method, headers=headers)
+            try:
+                with urllib.request.urlopen(req, context=ctx, timeout=30) as r:
+                    content = r.read().decode()
+                    return json.loads(content) if content else {}
+            except urllib.error.HTTPError as e:
+                if log_error and e.code != 409:
+                    err_body = e.read().decode()[:500]
+                    print(f"K8s API Error [{method} {url}]: HTTP {e.code} - {err_body}", file=sys.stderr)
+                raise
+
+        # Event tracking: record progressive step status into per-service ConfigMaps
+        service_events = {}
+        recorded_step_status = {}  # (svc_key, step, status) -> True to prevent duplicate Started/Succeeded events
+
+        def record_event(svc_key, step, hook="", phase="", status="", message=""):
+            key = (svc_key, step, hook, status)
+            if recorded_step_status.get(key) and status in ("Started", "Succeeded"):
+                return
+            recorded_step_status[key] = True
+
+            ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            event = {
+                "timestamp": ts,
+                "step": step,
+                "hook": hook,
+                "phase": phase,
+                "status": status,
+                "message": message
+            }
+            if svc_key not in service_events:
+                service_events[svc_key] = []
+            service_events[svc_key].append(event)
+
+            cm_name = f"tenant0-upgrade-events-{svc_key}"
+            cm_body = {
+                "apiVersion": "v1",
+                "kind": "ConfigMap",
+                "metadata": {
+                    "name": cm_name,
+                    "namespace": local_ns,
+                    "labels": {
+                        "sovereigncore.ibm.com/service": svc_key,
+                        "sovereigncore.ibm.com/upgrade-events": "true",
+                        "sovereigncore.ibm.com/run-id": run_id or "latest"
+                    }
+                },
+                "data": {
+                    "service": svc_key,
+                    "current-step": step,
+                    "current-hook": hook,
+                    "current-phase": phase,
+                    "current-status": status,
+                    "last-updated": ts,
+                    "events.json": json.dumps(service_events[svc_key], indent=2)
+                }
+            }
+            try:
+                api_call("POST", cm_api_base, cm_body, log_error=False)
+            except urllib.error.HTTPError as err:
+                if err.code == 409:
+                    try:
+                        api_call("PATCH", f"{cm_api_base}/{cm_name}", cm_body, ctype="application/merge-patch+json")
+                    except Exception as e:
+                        print(f"Warning: Failed to update events ConfigMap '{cm_name}': {e}", file=sys.stderr)
+                else:
+                    print(f"Warning: Failed to create events ConfigMap '{cm_name}': {err}", file=sys.stderr)
+            except Exception as e:
+                print(f"Warning: Error writing events ConfigMap '{cm_name}': {e}", file=sys.stderr)
+
+        def parse_package_yaml(content):
+            try:
+                import yaml
+                return yaml.safe_load(content) or {}
+            except Exception:
+                pass
+            res = {}
+            cur = None
+            for line in content.splitlines():
+                line = line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                if ":" in line:
+                    k, v = [p.strip() for p in line.split(":", 1)]
+                    if not v:
+                        cur = k
+                        res[cur] = {}
+                    elif cur:
+                        res[cur][k] = v
+                    else:
+                        res[k] = v
+            return res
+
+        # 4. Discover upgrade packages via Contract ConfigMaps and direct Applications
+        items = []
+        app_to_svc = {}
+        app_to_contract = {}
+
+        # 4a. Discover contract registration ConfigMaps (supporting both sovereigncore.ibm.com and tenant0.sovereigncore.ibm.com domain labels)
+        cm_selectors = [
+            "sovereigncore.ibm.com/upgrade-package=true",
+            "tenant0.sovereigncore.ibm.com/upgrade-package=true"
+        ]
+        discovered_cms = {}
+        for sel in cm_selectors:
+            encoded_sel = urllib.parse.quote(sel)
+            cm_query_url = f"https://kubernetes.default.svc/api/v1/namespaces/{hub_ns}/configmaps?labelSelector={encoded_sel}"
+            try:
+                cm_payload = api_call("GET", cm_query_url, log_error=False)
+                for cm in cm_payload.get("items", []):
+                    discovered_cms[cm["metadata"]["name"]] = cm
+            except Exception:
+                pass
+
+        for cm in discovered_cms.values():
+            pkg_str = cm.get("data", {}).get("package.yaml", "")
+            if pkg_str:
+                pkg_def = parse_package_yaml(pkg_str)
+                if pkg_def.get("type") == "argocd":
+                    svc_name = pkg_def.get("service", {}).get("name") if isinstance(pkg_def.get("service"), dict) else pkg_def.get("service")
+                    app_of_apps = pkg_def.get("argocd", {}).get("appOfApps") if isinstance(pkg_def.get("argocd"), dict) else pkg_def.get("argocd")
+                    if app_of_apps:
+                        try:
+                            app_cr = api_call("GET", f"{api_base}/{app_of_apps}")
+                            items.append(app_cr)
+                            app_to_svc[app_of_apps] = svc_name or app_of_apps
+                            app_to_contract[app_of_apps] = pkg_def
+                        except Exception as e:
+                            print(f"Warning: Referenced Application '{app_of_apps}' from ConfigMap '{cm['metadata']['name']}' not found: {e}", file=sys.stderr)
+
+        # 4b. Direct Application CR discovery (backward compatibility and direct test runs)
+        encoded_selector = urllib.parse.quote(label_selector)
+        query_url = f"{api_base}?labelSelector={encoded_selector}"
+        print(f"INFO: Discovering upgrade packages in namespace '{hub_ns}' with selector '{label_selector}'...")
+
+        try:
+            payload = api_call("GET", query_url)
+            for item in payload.get("items", []):
+                name = item["metadata"]["name"]
+                if name not in app_to_svc:
+                    items.append(item)
+                    app_to_svc[name] = (
+                        item.get("metadata", {}).get("labels", {}).get("sovereigncore.ibm.com/service")
+                        or item.get("metadata", {}).get("labels", {}).get("sovcloud.ibm.com/service")
+                        or item.get("metadata", {}).get("labels", {}).get("tenant0.upgrade/service")
+                        or name
+                    )
+        except urllib.error.HTTPError as err:
+            msg = f"Submission failure: Unable to query Applications in namespace '{hub_ns}': HTTP {err.code}"
+            print(f"ERROR: {msg}", file=sys.stderr)
+            write_result("outcome", "failed")
+            write_result("applied-revision", "-")
+            write_result("package-report", "[]")
+            write_result("diagnostic-details", msg)
+            sys.exit(1)
+
+        if not items:
+            msg = f"Submission failure: No ArgoCD Applications matched label selector '{label_selector}' in namespace '{hub_ns}'"
+            print(f"ERROR: {msg}", file=sys.stderr)
+            write_result("outcome", "failed")
+            write_result("applied-revision", "-")
+            write_result("discovered-apps", "")
+            write_result("app-count", "0")
+            write_result("package-report", "[]")
+            write_result("diagnostic-details", msg)
+            sys.exit(1)
+
+        app_names = [item["metadata"]["name"] for item in items]
+        app_refs = [f"{hub_ns}/{name}" for name in app_names]
+        write_result("discovered-apps", ",".join(app_names))
+        write_result("app-count", str(len(items)))
+        write_result("app-refs", ",".join(app_refs))
+
+        print(f"INFO: Found {len(items)} upgrade package(s): {', '.join(app_names)}")
+        app_to_item = {item["metadata"]["name"]: item for item in items}
+
+        # 5. Check for active sync operations (Duplicate Execution Guard)
+        for item in items:
+            name = item["metadata"]["name"]
+            st = item.get("status", {})
+            current_op = item.get("operation")
+            op_phase = st.get("operationState", {}).get("phase", "")
+            if current_op:
+                msg = f"Application '{name}' has an ongoing operation in progress. Duplicate execution rejected."
+                print(f"ERROR: {msg}", file=sys.stderr)
+                write_result("outcome", "failed")
+                write_result("applied-revision", "-")
+                write_result("package-report", "[]")
+                write_result("diagnostic-details", msg)
+                sys.exit(1)
+
+        # 6. Triage: Identify which apps require upgrade/retry vs already genuinely up-to-date
+        needs_upgrade = []
+        already_ok = []
+        report = {}
+
+        for item in items:
+            name = item["metadata"]["name"]
+            labels = item.get("metadata", {}).get("labels", {})
+            svc_key = (
+                labels.get("sovereigncore.ibm.com/service")
+                or labels.get("sovcloud.ibm.com/service")
+                or labels.get("tenant0.upgrade/service")
+                or name
+            )
+            spec = item.get("spec", {})
+            st = item.get("status", {})
+            annotations = item.get("metadata", {}).get("annotations", {})
+            is_frozen = annotations.get("argocd.argoproj.io/skip-reconcile", "").lower() == "true"
+            curr_rev = spec.get("source", {}).get("targetRevision", "")
+            sync_st = st.get("sync", {}).get("status", "")
+            health_st = st.get("health", {}).get("status", "")
+            last_op_phase = st.get("operationState", {}).get("phase", "")
+            last_commit = st.get("sync", {}).get("revision", "-")
+
+            # Check if helm parameters differ from requested overrides
+            helm_params_match = True
+            if extra_helm_params:
+                existing_params = {p.get("name"): str(p.get("value")) for p in spec.get("source", {}).get("helm", {}).get("parameters", [])}
+                for k, v in extra_helm_params.items():
+                    if existing_params.get(k) != str(v):
+                        helm_params_match = False
+                        break
+
+            # Idempotency requirement: Must NOT be frozen with skip-reconcile, must match target revision (if set),
+            # must match requested helm parameters, be Synced, Healthy, AND previous operation must be Succeeded
+            is_already_upgraded = (
+                not is_frozen and
+                (not target_rev or curr_rev == target_rev) and
+                helm_params_match and
+                sync_st == "Synced" and
+                health_st == "Healthy" and
+                last_op_phase == "Succeeded"
+            )
+
+            if is_already_upgraded:
+                already_ok.append(name)
+                record_event(svc_key, step=name, hook="", phase="Succeeded", status="Succeeded", message=f"Already at target revision '{curr_rev}', Synced & Healthy.")
+                report[svc_key] = {
+                    "service": svc_key,
+                    "appName": name,
+                    "appRef": f"{hub_ns}/{name}",
+                    "outcome": "nothing-to-do",
+                    "targetRevision": curr_rev,
+                    "commitSha": last_commit,
+                    "sync": sync_st,
+                    "health": health_st
+                }
+            else:
+                needs_upgrade.append(name)
+                report[svc_key] = {
+                    "service": svc_key,
+                    "appName": name,
+                    "appRef": f"{hub_ns}/{name}",
+                    "outcome": "pending",
+                    "targetRevision": target_rev,
+                    "commitSha": last_commit,
+                    "sync": sync_st or "OutOfSync",
+                    "health": health_st or "Progressing"
+                }
+
+        print(f"INFO: Triage result -> Needs upgrade/retry: {needs_upgrade or 'none'}, Already OK: {already_ok or 'none'}")
+
+        # Idempotency check: If all applications are already genuinely up-to-date
+        if not needs_upgrade:
+            msg = f"All {len(items)} package(s) are already at target revision '{target_rev}' and are Synced & Healthy."
+            print(f"INFO: Nothing to do: {msg}")
+            write_result("outcome", "nothing-to-do")
+            write_result("applied-revision", target_rev)
+            write_result("package-report", json.dumps([json.dumps(v) for v in report.values()]))
+            write_result("diagnostic-details", msg)
+            sys.exit(0)
+
+        # 7. Trigger sync for applications requiring upgrade or retry
+        start_time = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 1))
+        run_signature = f"tenant0-upgrade-{run_id or 'run'}-{int(time.time() * 1000)}"
+
+        for name in needs_upgrade:
+            svc_key = app_to_svc.get(name, name)
+            # Reset event tracking buffer for this fresh execution
+            service_events[svc_key] = []
+            recorded_step_status = {k: v for k, v in recorded_step_status.items() if k[0] != svc_key}
+
+            app_spec = app_to_item.get(name, {}).get("spec", {})
+            source_spec = app_spec.get("source", {})
+            helm_spec = source_spec.get("helm", {})
+            params_list = [dict(p) for p in helm_spec.get("parameters", [])]
+
+            if extra_helm_params:
+                for k, v in extra_helm_params.items():
+                    for p in params_list:
+                        if p.get("name") == k:
+                            p["value"] = str(v)
+                            break
+                    else:
+                        params_list.append({"name": k, "value": str(v)})
+
+            patch_body = {
+                "metadata": {
+                    "annotations": {
+                        "argocd.argoproj.io/skip-reconcile": None,
+                        "argocd.argoproj.io/refresh": "hard"
+                    }
+                },
+                "operation": {
+                    "initiatedBy": {"username": run_signature},
+                    "sync": {
+                        "prune": True,
+                        "syncOptions": ["CreateNamespace=true"]
+                    }
+                }
+            }
+            if target_rev:
+                patch_body["spec"] = {
+                    "source": {
+                        "targetRevision": target_rev
+                    }
+                }
+                patch_body["operation"]["sync"]["revision"] = target_rev
+
+            if params_list:
+                if "spec" not in patch_body:
+                    patch_body["spec"] = {"source": {}}
+                patch_body["spec"]["source"]["helm"] = {"parameters": params_list}
+
+            print(f"INFO: Unfreezing skip-reconcile and triggering sync for '{name}' (targetRevision='{target_rev or curr_rev}', Helm params: {len(params_list)})...")
+            svc_key = app_to_svc.get(name, name)
+            record_event(svc_key, step=name, hook="", phase="Running", status="Started", message=f"Application sync initiated to revision '{target_rev or curr_rev}'.")
+            try:
+                api_call("PATCH", f"{api_base}/{name}", patch_body, "application/merge-patch+json")
+            except urllib.error.HTTPError as err:
+                msg = f"Failed to trigger sync for '{name}': HTTP {err.code}"
+                print(f"ERROR: {msg}", file=sys.stderr)
+                record_event(svc_key, step=name, hook="", phase="Failed", status="Failed", message=msg)
+                write_result("outcome", "failed")
+                write_result("applied-revision", "-")
+                write_result("package-report", json.dumps([json.dumps(v) for v in report.values()]))
+                write_result("diagnostic-details", msg)
+                sys.exit(1)
+
+        # 8. Polling loop: Wait until EVERY application reaches a terminal state (Succeeded or Failed)
+        deadline = time.time() + timeout_s
+        print(f"INFO: Monitoring {len(needs_upgrade)} application(s) until all reach terminal outcomes (timeout: {timeout_s}s)...")
+
+        pending = set(needs_upgrade)
+        failed_apps = {}
+
+        while pending:
+            for name in list(pending):
+                try:
+                    curr_app = api_call("GET", f"{api_base}/{name}")
+                except urllib.error.HTTPError as err:
+                    print(f"Warning: Failed to fetch status for '{name}': HTTP {err.code}", file=sys.stderr)
+                    continue
+
+                curr_st = curr_app.get("status", {})
+                curr_op = curr_st.get("operationState", {})
+                phase = curr_op.get("phase", "-")
+                sync = curr_st.get("sync", {}).get("status", "-")
+                health = curr_st.get("health", {}).get("status", "-")
+                op_started = curr_op.get("startedAt", "")
+                op_initiated_by = curr_op.get("operation", {}).get("initiatedBy", {}).get("username", "")
+                is_fresh = (op_initiated_by == run_signature) or (bool(op_started) and op_started > start_time and op_initiated_by.startswith("tenant0-upgrade-"))
+
+                labels = curr_app.get("metadata", {}).get("labels", {})
+                svc_key = (
+                    labels.get("sovereigncore.ibm.com/service")
+                    or labels.get("sovcloud.ibm.com/service")
+                    or labels.get("tenant0.upgrade/service")
+                    or name
+                )
+
+                print(f"[{time.strftime('%X')}] {name:20s}: phase={phase:10s} sync={sync:10s} health={health:10s} (fresh={is_fresh})")
+
+                # Granular step tracking across hooks and application resources (only for fresh operation)
+                err_msg = curr_op.get("message", "")
+                sync_resources = curr_op.get("syncResult", {}).get("resources", [])
+
+                if is_fresh:
+                    for r in sync_resources:
+                        htype = r.get("hookType", "")
+                        hphase = r.get("hookPhase", "")
+                        rname = r.get("name", "")
+                        rkind = r.get("kind", "Resource")
+                        rstatus = r.get("status", "")
+                        rmsg = r.get("message", "").strip()
+
+                        step_id = f"{rkind}/{rname}" if rname else rkind
+                        if htype:
+                            if hphase == "Running":
+                                record_event(svc_key, step=step_id, hook=htype, phase=hphase, status="Started", message=f"Hook {htype} '{rname}' ({rkind}) started.")
+                            elif hphase == "Succeeded":
+                                record_event(svc_key, step=step_id, hook=htype, phase=hphase, status="Succeeded", message=f"Hook {htype} '{rname}' ({rkind}) completed.")
+                            elif hphase in ("Failed", "Error"):
+                                record_event(svc_key, step=step_id, hook=htype, phase=hphase, status="Failed", message=f"Hook {htype} '{rname}' ({rkind}) failed: {rmsg}")
+                        elif not htype:
+                            if phase == "Running" and not any(x.get("hookType") == "PreSync" and x.get("hookPhase") == "Running" for x in sync_resources):
+                                record_event(svc_key, step=step_id, hook="", phase=phase, status="Started", message=f"Resource '{rname}' ({rkind}) sync started.")
+                            elif phase == "Succeeded" and rstatus == "Synced":
+                                record_event(svc_key, step=step_id, hook="", phase=phase, status="Succeeded", message=f"Resource '{rname}' ({rkind}) synced.")
+
+                # Terminal failure of a fresh operation for this application
+                if is_fresh and phase in ("Failed", "Error"):
+                    failed_details = [
+                        f"{r.get('kind','Resource')}/{r.get('name','')}: {r.get('message','').strip()}"
+                        for r in sync_resources
+                        if r.get("hookPhase") in ("Failed", "Error") or r.get("status") in ("Failed", "SyncFailed")
+                    ]
+                    if failed_details:
+                        detail_str = "; ".join(filter(None, failed_details))
+                        err_msg = f"{err_msg} ({detail_str})" if err_msg else detail_str
+                    err_msg = err_msg or "Operation ended with failure"
+                    print(f"ERROR: Service '{svc_key}' (App: {name}) failed: {err_msg}", file=sys.stderr)
+                    failed_apps[svc_key] = err_msg
+                    record_event(svc_key, step=name, hook="", phase=phase, status="Failed", message=err_msg)
+                    report[svc_key] = {
+                        "service": svc_key,
+                        "appName": name,
+                        "appRef": f"{hub_ns}/{name}",
+                        "outcome": "failed",
+                        "targetRevision": target_rev,
+                        "commitSha": curr_op.get("syncResult", {}).get("revision", "-"),
+                        "sync": sync,
+                        "health": health,
+                        "error": err_msg
+                    }
+                    pending.remove(name)
+
+                # Successful convergence: a fresh Succeeded operation, reaching Synced and Healthy
+                elif is_fresh and phase == "Succeeded" and sync == "Synced" and health == "Healthy":
+                    actual_sha = curr_op.get("syncResult", {}).get("revision", target_rev)
+                    print(f"INFO: Service '{svc_key}' (App: {name}) successfully converged to Synced & Healthy.")
+                    record_event(svc_key, step=name, hook="", phase=phase, status="Succeeded", message=f"Application sync succeeded on revision '{target_rev}' (SHA: {actual_sha}).")
+                    report[svc_key] = {
+                        "service": svc_key,
+                        "appName": name,
+                        "appRef": f"{hub_ns}/{name}",
+                        "outcome": "upgraded",
+                        "targetRevision": target_rev,
+                        "commitSha": actual_sha,
+                        "sync": sync,
+                        "health": health
+                    }
+                    pending.remove(name)
+
+            if not pending:
+                break
+
+            # Timeout handling
+            if time.time() > deadline:
+                timeout_msg = f"Timeout ({timeout_s}s) waiting for services: {', '.join(pending)}"
+                print(f"ERROR: {timeout_msg}", file=sys.stderr)
+
+                for name in pending:
+                    svc_key = app_to_svc.get(name, name)
+                    try:
+                        api_call("PATCH", f"{api_base}/{name}", {"operation": None}, "application/merge-patch+json")
+                    except Exception:
+                        pass
+                    record_event(svc_key, step=name, hook="", phase="Terminated", status="Failed", message=f"Timeout after {timeout_s}s waiting for convergence.")
+                    report[svc_key] = {
+                        "service": svc_key,
+                        "appName": name,
+                        "appRef": f"{hub_ns}/{name}",
+                        "outcome": "failed",
+                        "targetRevision": target_rev,
+                        "error": f"Timeout after {timeout_s}s"
+                    }
+                    failed_apps[svc_key] = f"Timeout after {timeout_s}s"
+
+                break
+
+            time.sleep(poll_s)
+
+        # 9. Evaluate final results across all services
+        write_result("package-report", json.dumps([json.dumps(v) for v in report.values()]))
+
+        if failed_apps:
+            summary = "; ".join(f"{k}: {v}" for k, v in failed_apps.items())
+            diag_msg = f"Upgrade run failed for {len(failed_apps)} service(s): {summary}"
+            print(f"ERROR: {diag_msg}", file=sys.stderr)
+            write_result("outcome", "failed")
+            write_result("applied-revision", target_rev)
+            write_result("diagnostic-details", diag_msg)
+            sys.exit(1)
+
+        success_msg = f"All {len(items)} package(s) verified Synced & Healthy on target revision '{target_rev}'."
+        print(f"SUCCESS: {success_msg}")
+        write_result("outcome", "upgraded")
+        write_result("applied-revision", target_rev)
+        write_result("diagnostic-details", success_msg)
+        sys.exit(0)
