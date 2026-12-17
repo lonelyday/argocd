@@ -1,9 +1,12 @@
-{{- if eq (.Values.stage | default "PRECHECK") "PRECHECK" }}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: postgres-upgrade-hook-sa
   namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/hook: PreSync,Sync,PostSync
+    helm.sh/hook: pre-install,pre-upgrade,post-install,post-upgrade
+    helm.sh/hook-weight: "-5"
   labels:
     app.kubernetes.io/managed-by: tenant0-upgrade-engine
     tenant0.sovereign.ibm.com/service: postgres
@@ -13,6 +16,10 @@ kind: Role
 metadata:
   name: postgres-upgrade-hook-role
   namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/hook: PreSync,Sync,PostSync
+    helm.sh/hook: pre-install,pre-upgrade,post-install,post-upgrade
+    helm.sh/hook-weight: "-5"
   labels:
     app.kubernetes.io/managed-by: tenant0-upgrade-engine
     tenant0.sovereign.ibm.com/service: postgres
@@ -26,6 +33,10 @@ kind: RoleBinding
 metadata:
   name: postgres-upgrade-hook-rb
   namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/hook: PreSync,Sync,PostSync
+    helm.sh/hook: pre-install,pre-upgrade,post-install,post-upgrade
+    helm.sh/hook-weight: "-5"
   labels:
     app.kubernetes.io/managed-by: tenant0-upgrade-engine
     tenant0.sovereign.ibm.com/service: postgres
@@ -37,4 +48,3 @@ subjects:
   - kind: ServiceAccount
     name: postgres-upgrade-hook-sa
     namespace: {{ .Release.Namespace }}
-{{- end }}
