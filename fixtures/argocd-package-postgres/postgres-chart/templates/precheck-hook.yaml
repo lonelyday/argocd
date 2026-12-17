@@ -24,8 +24,8 @@ spec:
           type: RuntimeDefault
       containers:
         - name: precheck-step
-          image: registry.access.redhat.com/ubi9/ubi-minimal:latest
-          command: ["/bin/sh", "-c"]
+          image: registry.access.redhat.com/ubi9/python-311-minimal:latest
+          command: ["/usr/bin/python3", "-c"]
           env:
             - name: CURRENT_NS
               valueFrom:
@@ -47,69 +47,81 @@ spec:
               value: {{ .Values.precheck.simulateNoInstances | default false | quote }}
           args:
             - |
-              set -e
-              SA_TOKEN=$(cat /var/run/secrets/kubernetes.io/serviceaccount/token 2>/dev/null || true)
-              CA_CERT="/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
-              CM_NAME="tenant0-upgrade-status-postgres"
-              API_URL="https://kubernetes.default.svc/api/v1/namespaces/${CURRENT_NS}/configmaps"
+              import os, sys, time, json, ssl, urllib.request, urllib.error
 
-              update_status() {
-                STATUS="$1"
-                STAGE="$2"
-                MSG="$3"
-                TS=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-                PAYLOAD=$(cat <<EOF
-              {
-                "apiVersion": "v1",
-                "kind": "ConfigMap",
-                "metadata": {
-                  "name": "${CM_NAME}",
-                  "namespace": "${CURRENT_NS}",
-                  "labels": {
-                    "app.kubernetes.io/managed-by": "tenant0-upgrade-engine",
-                    "tenant0.sovereign.ibm.com/service": "postgres"
-                  }
-                },
-                "data": {
-                  "inst-postgres-01": "{\"service\":\"postgres\",\"status\":\"${STATUS}\",\"stage\":\"${STAGE}\",\"message\":\"${MSG}\",\"lastTransitionTime\":\"${TS}\"}"
-                }
-              }
-              EOF
-              )
-                # Create if absent, patch if exists
-                curl -s -k --cacert "${CA_CERT}" -H "Authorization: Bearer ${SA_TOKEN}" \
-                  -H "Content-Type: application/json" -X POST -d "${PAYLOAD}" "${API_URL}" >/dev/null 2>&1 || \
-                curl -s -k --cacert "${CA_CERT}" -H "Authorization: Bearer ${SA_TOKEN}" \
-                  -H "Content-Type: application/merge-patch+json" -X PATCH -d "${PAYLOAD}" "${API_URL}/${CM_NAME}" >/dev/null 2>&1 || true
-              }
+              ns = os.environ.get("CURRENT_NS", "tenant0-postgres")
+              token_path = "/var/run/secrets/kubernetes.io/serviceaccount/token"
+              token = open(token_path).read().strip() if os.path.exists(token_path) else ""
+              ctx = ssl.create_default_context(cafile="/var/run/secrets/kubernetes.io/serviceaccount/ca.crt") if os.path.exists("/var/run/secrets/kubernetes.io/serviceaccount/ca.crt") else ssl._create_unverified_context()
 
-              echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] [Postgres PreCheck] Running pre-upgrade validation for stage '{{ .Values.stage }}'..."
-              update_status "in-progress" "PRECHECK" "Starting pre-upgrade verification checks"
+              def update_status(status, stage, message):
+                  ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                  inner_val = json.dumps({
+                      "service": "postgres",
+                      "status": status,
+                      "stage": stage,
+                      "message": message,
+                      "lastTransitionTime": ts
+                  })
+                  base_url = f"https://kubernetes.default.svc/api/v1/namespaces/{ns}/configmaps"
+                  cm_url = f"{base_url}/tenant0-upgrade-status-postgres"
+                  headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/merge-patch+json"}
+                  patch_body = json.dumps({"data": {"inst-postgres-01": inner_val}}).encode()
+                  
+                  try:
+                      req = urllib.request.Request(cm_url, data=patch_body, method="PATCH", headers=headers)
+                      urllib.request.urlopen(req, context=ctx, timeout=10)
+                      print(f"[{ts}] [Status Reporter] Updated statusConfigMap: stage={stage}, status={status}")
+                  except urllib.error.HTTPError as e:
+                      if e.code == 404:
+                          create_body = json.dumps({
+                              "apiVersion": "v1",
+                              "kind": "ConfigMap",
+                              "metadata": {
+                                  "name": "tenant0-upgrade-status-postgres",
+                                  "namespace": ns,
+                                  "labels": {
+                                      "app.kubernetes.io/managed-by": "tenant0-upgrade-engine",
+                                      "tenant0.sovereign.ibm.com/service": "postgres"
+                                  }
+                              },
+                              "data": {"inst-postgres-01": inner_val}
+                          }).encode()
+                          post_headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+                          post_req = urllib.request.Request(base_url, data=create_body, method="POST", headers=post_headers)
+                          urllib.request.urlopen(post_req, context=ctx, timeout=10)
+                          print(f"[{ts}] [Status Reporter] Created statusConfigMap: stage={stage}, status={status}")
+                      else:
+                          print(f"Warning: Failed to update status: {e}", file=sys.stderr)
+                  except Exception as e:
+                      print(f"Warning: Error updating status: {e}", file=sys.stderr)
 
-              if [ "$SIMULATE_EXIT_CODE" != "0" ]; then
-                echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] [ERROR] Simulated PreCheck failure triggered! (exitCode: $SIMULATE_EXIT_CODE)" >&2
-                update_status "failed" "PRECHECK" "Simulated PreCheck probe failure"
-                exit $SIMULATE_EXIT_CODE
-              fi
+              print(f"[{time.strftime('%X')}] [Postgres PreCheck] Running pre-upgrade validation for stage 'PRECHECK'...")
+              update_status("in-progress", "PRECHECK", "Starting pre-upgrade verification checks")
 
-              if [ "$SIMULATE_NO_INSTANCES" = "true" ]; then
-                echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] [Postgres PreCheck] Zero active tenant instances detected (simulated dormant service). Reporting nothing-to-do."
-                update_status "completed" "PRECHECK" "0 active instances found, dormant service"
-                exit 0
-              fi
+              sim_exit = os.environ.get("SIMULATE_EXIT_CODE", "0")
+              if sim_exit != "0":
+                  print(f"[{time.strftime('%X')}] [ERROR] Simulated PreCheck failure triggered! (exitCode: {sim_exit})", file=sys.stderr)
+                  update_status("failed", "PRECHECK", "Simulated PreCheck probe failure")
+                  sys.exit(int(sim_exit))
 
-              echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] [Postgres PreCheck] Phase 1/3: Validating PVC mount and storage quota..."
-              sleep 2
+              if os.environ.get("SIMULATE_NO_INSTANCES") == "true":
+                  print(f"[{time.strftime('%X')}] [Postgres PreCheck] Zero active tenant instances detected (simulated dormant service). Reporting nothing-to-do.")
+                  update_status("completed", "PRECHECK", "0 active instances found, dormant service")
+                  sys.exit(0)
 
-              echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] [Postgres PreCheck] Phase 2/3: Checking database readiness and connection parameters..."
-              sleep 2
+              print(f"[{time.strftime('%X')}] [Postgres PreCheck] Phase 1/3: Validating PVC mount and storage quota...")
+              time.sleep(2)
 
-              echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] [Postgres PreCheck] Phase 3/3: Writing pre-upgrade verification checkpoint..."
-              sleep 1
+              print(f"[{time.strftime('%X')}] [Postgres PreCheck] Phase 2/3: Checking database readiness and connection parameters...")
+              time.sleep(2)
 
-              echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] [Postgres PreCheck] Pre-flight checks passed successfully. Database is ready for upgrade."
-              update_status "completed" "PRECHECK" "Database connectivity, disk space and pre-upgrade schema markers verified successfully"
-              exit 0
+              print(f"[{time.strftime('%X')}] [Postgres PreCheck] Phase 3/3: Writing pre-upgrade verification checkpoint...")
+              time.sleep(1)
+
+              print(f"[{time.strftime('%X')}] [Postgres PreCheck] Pre-flight checks passed successfully. Database is ready for upgrade.")
+              update_status("completed", "PRECHECK", "Database connectivity, disk space and pre-upgrade schema markers verified successfully")
+              sys.exit(0)
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
