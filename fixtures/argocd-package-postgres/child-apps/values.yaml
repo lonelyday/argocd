@@ -14,7 +14,7 @@ precheck:
   simulateNoInstances: false
 
 upgrade:
-  targetPostgresImage: "registry.redhat.io/rhel9/postgresql-16:latest"
+  targetPostgresImage: "quay.io/sclorg/postgresql-15-c9s:latest"
   targetVersion: "latest"
 
 health:
