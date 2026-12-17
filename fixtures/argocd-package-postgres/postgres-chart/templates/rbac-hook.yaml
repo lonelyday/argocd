@@ -1,0 +1,38 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: postgres-upgrade-hook-sa
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/managed-by: tenant0-upgrade-engine
+    tenant0.sovereign.ibm.com/service: postgres
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: postgres-upgrade-hook-role
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/managed-by: tenant0-upgrade-engine
+    tenant0.sovereign.ibm.com/service: postgres
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list", "create", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: postgres-upgrade-hook-rb
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/managed-by: tenant0-upgrade-engine
+    tenant0.sovereign.ibm.com/service: postgres
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: postgres-upgrade-hook-role
+subjects:
+  - kind: ServiceAccount
+    name: postgres-upgrade-hook-sa
+    namespace: {{ .Release.Namespace }}

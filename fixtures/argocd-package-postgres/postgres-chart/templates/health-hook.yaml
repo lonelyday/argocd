@@ -16,6 +16,7 @@ spec:
   ttlSecondsAfterFinished: 120
   template:
     spec:
+      serviceAccountName: postgres-upgrade-hook-sa
       restartPolicy: Never
       securityContext:
         runAsNonRoot: true
@@ -26,6 +27,10 @@ spec:
           image: registry.access.redhat.com/ubi9/ubi-minimal:latest
           command: ["/bin/sh", "-c"]
           env:
+            - name: CURRENT_NS
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
             - name: DB_HOST
               value: "postgres-db"
             - name: DB_PORT
@@ -42,15 +47,53 @@ spec:
               value: {{ .Values.health.simulateDataCorruption | default false | quote }}
           args:
             - |
+              set -e
+              SA_TOKEN=$(cat /var/run/secrets/kubernetes.io/serviceaccount/token 2>/dev/null || true)
+              CA_CERT="/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
+              CM_NAME="tenant0-upgrade-status-postgres"
+              API_URL="https://kubernetes.default.svc/api/v1/namespaces/${CURRENT_NS}/configmaps"
+
+              update_status() {
+                STATUS="$1"
+                STAGE="$2"
+                MSG="$3"
+                TS=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+                PAYLOAD=$(cat <<EOF
+              {
+                "apiVersion": "v1",
+                "kind": "ConfigMap",
+                "metadata": {
+                  "name": "${CM_NAME}",
+                  "namespace": "${CURRENT_NS}",
+                  "labels": {
+                    "app.kubernetes.io/managed-by": "tenant0-upgrade-engine",
+                    "tenant0.sovereign.ibm.com/service": "postgres"
+                  }
+                },
+                "data": {
+                  "inst-postgres-01": "{\"service\":\"postgres\",\"status\":\"${STATUS}\",\"stage\":\"${STAGE}\",\"message\":\"${MSG}\",\"lastTransitionTime\":\"${TS}\"}"
+                }
+              }
+              EOF
+              )
+                curl -s -k --cacert "${CA_CERT}" -H "Authorization: Bearer ${SA_TOKEN}" \
+                  -H "Content-Type: application/json" -X POST -d "${PAYLOAD}" "${API_URL}" >/dev/null 2>&1 || \
+                curl -s -k --cacert "${CA_CERT}" -H "Authorization: Bearer ${SA_TOKEN}" \
+                  -H "Content-Type: application/merge-patch+json" -X PATCH -d "${PAYLOAD}" "${API_URL}/${CM_NAME}" >/dev/null 2>&1 || true
+              }
+
               echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] [Postgres Health] Running post-upgrade health & data integrity verification..."
-              
+              update_status "in-progress" "HEALTH" "Running post-upgrade data persistence & health checks"
+
               if [ "$SIMULATE_EXIT_CODE" != "0" ]; then
                 echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] [ERROR] Simulated Health check failure triggered! (exitCode: $SIMULATE_EXIT_CODE)" >&2
+                update_status "failed" "HEALTH" "Simulated Health check probe failure"
                 exit $SIMULATE_EXIT_CODE
               fi
 
               if [ "$SIMULATE_CORRUPTION" = "true" ]; then
                 echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] [ERROR] Simulated data integrity check failed: checkpoint marker missing or corrupted!" >&2
+                update_status "failed" "HEALTH" "Data corruption detected: checkpoint marker missing"
                 exit 2
               fi
 
@@ -64,6 +107,7 @@ spec:
               sleep 1
 
               echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] [Postgres Health] Health verification PASSED. Database is healthy, schema migrated, metering active."
+              update_status "completed" "HEALTH" "Post-upgrade health checks passed: data integrity verified, query latency nominal, metering active"
               exit 0
           securityContext:
             allowPrivilegeEscalation: false
