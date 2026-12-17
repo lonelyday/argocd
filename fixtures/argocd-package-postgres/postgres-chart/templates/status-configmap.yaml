@@ -3,6 +3,8 @@ kind: ConfigMap
 metadata:
   name: tenant0-upgrade-status-postgres
   namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-options: ServerSideApply=true
   labels:
     app.kubernetes.io/managed-by: tenant0-upgrade-engine
     tenant0.sovereign.ibm.com/service: postgres
