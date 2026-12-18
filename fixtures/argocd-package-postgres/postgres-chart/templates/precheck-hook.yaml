@@ -4,7 +4,7 @@ kind: Job
 metadata:
   generateName: {{ .Release.Name }}-precheck-
   annotations:
-    argocd.argoproj.io/hook: PreSync,PostSync
+    argocd.argoproj.io/hook: PostSync
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation, HookSucceeded
   labels:
     sovereigncore.ibm.com/upgrade-role: "hook"
