@@ -1,0 +1,79 @@
+{{- if eq (.Values.stage | default "UPGRADE") "UPGRADE" }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-upgrade-hook
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation, HookSucceeded
+  labels:
+    sovereigncore.ibm.com/upgrade-role: "hook"
+    sovereigncore.ibm.com/upgrade-step: "upgrade"
+    sovereigncore.ibm.com/service: "postgres"
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 180
+  ttlSecondsAfterFinished: 120
+  template:
+    spec:
+      serviceAccountName: postgres-upgrade-hook-sa
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: upgrade-step
+          image: registry.access.redhat.com/ubi9/ubi:latest
+          command: ["/bin/sh", "-c"]
+          env:
+            - name: CURRENT_NS
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: DB_HOST
+              value: "postgres-db"
+            - name: DB_PORT
+              value: "5432"
+          args:
+            - |
+              set -e
+              TOKEN=$(cat /var/run/secrets/kubernetes.io/serviceaccount/token 2>/dev/null || true)
+              CA="/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
+              API="https://kubernetes.default.svc/api/v1/namespaces/${CURRENT_NS}/configmaps"
+
+              update_status() {
+                STATUS="$1"
+                STAGE="$2"
+                MSG="$3"
+                TS=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+
+                BODY='{"data":{"inst-postgres-01":"{\\"service\\":\\"postgres\\",\\"status\\":\\"'${STATUS}'\\",\\"stage\\":\\"'${STAGE}'\\",\\"message\\":\\"'${MSG}'\\",\\"lastTransitionTime\\":\\"'${TS}'\\"}"}}'
+
+                CREATE_BODY='{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"tenant0-upgrade-status-postgres","namespace":"'${CURRENT_NS}'","labels":{"app.kubernetes.io/managed-by":"tenant0-upgrade-engine","tenant0.sovereign.ibm.com/service":"postgres"}},"data":{"inst-postgres-01":"{\\"service\\":\\"postgres\\",\\"status\\":\\"'${STATUS}'\\",\\"stage\\":\\"'${STAGE}'\\",\\"message\\":\\"'${MSG}'\\",\\"lastTransitionTime\\":\\"'${TS}'\\"}"}}'
+
+                curl -s -k --cacert "$CA" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/merge-patch+json" -X PATCH -d "$BODY" "$API/tenant0-upgrade-status-postgres" >/dev/null 2>&1 || \
+                curl -s -k --cacert "$CA" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -X POST -d "$CREATE_BODY" "$API" >/dev/null 2>&1 || true
+              }
+
+              echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] [Postgres Upgrade] Applying workload upgrade and schema migrations for stage '{{ .Values.stage }}'..."
+              update_status "in-progress" "UPGRADE" "Applying StatefulSet container image rollout and schema migration"
+
+              sleep {{ .Values.delaySeconds | default 3 }}
+
+              echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] [Postgres Upgrade] Workload upgrade completed successfully."
+              update_status "completed" "UPGRADE" "StatefulSet image updated to target version and database container restarted successfully"
+              exit 0
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+{{- end }}
