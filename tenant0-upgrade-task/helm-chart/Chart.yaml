@@ -1,0 +1,6 @@
+apiVersion: v2
+name: tenant0-argocd-runner
+description: Helm chart for Tenant0 ArgoCD Package Runner Tekton Task and RBAC (SOVCORE-256 / SC-1223)
+type: application
+version: 0.1.0
+appVersion: "1.0.0"

@@ -1,0 +1,20 @@
+apiVersion: tekton.dev/v1
+kind: TaskRun
+metadata:
+  generateName: tenant0-upgrade-all-services-
+  namespace: openshift-pipelines
+spec:
+  serviceAccountName: tenant0-upgrade-runner
+  taskRef:
+    name: tenant0-upgrade-argocd-runner-v1
+  params:
+    - name: hub-namespace
+      value: openshift-gitops
+    - name: label-selector
+      value: "sovereigncore.ibm.com/upgrade-package=true"
+    - name: target-revision
+      value: "main"
+    - name: timeout-seconds
+      value: "600"
+    - name: BASE_IMAGE
+      value: "registry-quay-quay-enterprise.apps.mgmt.sovereign.apps.sukiennice.cp.fyre.ibm.com/sovcloud/cp/sovereign-cloud-platform/tekton-baseimage:release-1.3"

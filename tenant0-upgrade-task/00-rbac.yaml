@@ -1,0 +1,106 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: tenant0-upgrade-runner
+  namespace: openshift-pipelines
+---
+# Role granting permissions to discover and manage ArgoCD Applications and Contract ConfigMaps in openshift-gitops
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: tenant0-argocd-runner-role
+  namespace: openshift-gitops
+rules:
+  - apiGroups:
+      - "argoproj.io"
+    resources:
+      - "applications"
+    verbs:
+      - "get"
+      - "list"
+      - "watch"
+      - "patch"
+      - "update"
+  - apiGroups:
+      - ""
+    resources:
+      - "configmaps"
+    verbs:
+      - "get"
+      - "list"
+      - "watch"
+---
+# RoleBinding associating the pipelines ServiceAccounts with the ArgoCD management role in openshift-gitops
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tenant0-argocd-runner-binding
+  namespace: openshift-gitops
+subjects:
+  - kind: ServiceAccount
+    name: pipeline
+    namespace: openshift-pipelines
+  - kind: ServiceAccount
+    name: default
+    namespace: openshift-pipelines
+  - kind: ServiceAccount
+    name: tenant0-upgrade-runner
+    namespace: openshift-pipelines
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tenant0-argocd-runner-role
+---
+# Role granting permissions to record per-service upgrade events in ConfigMaps in openshift-pipelines
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: tenant0-events-runner-role
+  namespace: openshift-pipelines
+rules:
+  - apiGroups:
+      - ""
+    resources:
+      - "configmaps"
+    verbs:
+      - "get"
+      - "list"
+      - "watch"
+      - "create"
+      - "update"
+      - "patch"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tenant0-events-runner-binding
+  namespace: openshift-pipelines
+subjects:
+  - kind: ServiceAccount
+    name: pipeline
+    namespace: openshift-pipelines
+  - kind: ServiceAccount
+    name: default
+    namespace: openshift-pipelines
+  - kind: ServiceAccount
+    name: tenant0-upgrade-runner
+    namespace: openshift-pipelines
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tenant0-events-runner-role
+---
+# SCC binding allowing non-root user and seccomp profile on OpenShift
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tenant0-runner-scc-binding
+  namespace: openshift-pipelines
+subjects:
+  - kind: ServiceAccount
+    name: tenant0-upgrade-runner
+    namespace: openshift-pipelines
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:openshift:scc:nonroot-v2

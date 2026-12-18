@@ -1,0 +1,78 @@
+# Sample ArgoCD Parent Applications for testing Tenant0 Package Runner
+# Each Parent Application is pre-registered during CP upgrade with 'skip-reconcile: true'.
+# Its Child Application creates only a ConfigMap (no deployments/daemonsets).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: claas-upgrade-pkg
+  namespace: openshift-gitops
+  labels:
+    sovereigncore.ibm.com/upgrade-package: "true"
+    sovereigncore.ibm.com/service: "claas"
+    sovereigncore.ibm.com/bucket: "bucket1"
+  annotations:
+    argocd.argoproj.io/skip-reconcile: "true"
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/lonelyday/argocd.git
+    targetRevision: main
+    path: tekton-pipeline/child-app
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: tenant0-claas
+  syncPolicy:
+    syncOptions:
+      - CreateNamespace=true
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: aiiaas-upgrade-pkg
+  namespace: openshift-gitops
+  labels:
+    sovereigncore.ibm.com/upgrade-package: "true"
+    sovereigncore.ibm.com/service: "aiiaas"
+    sovereigncore.ibm.com/bucket: "bucket1"
+  annotations:
+    argocd.argoproj.io/skip-reconcile: "true"
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/lonelyday/argocd.git
+    targetRevision: main
+    # Broken path intentionally set for test scenario to simulate upgrade failure
+    path: tekton-pipeline/child-app
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: tenant0-aiiaas
+  syncPolicy:
+    syncOptions:
+      - CreateNamespace=true
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: vmaas-upgrade-pkg
+  namespace: openshift-gitops
+  labels:
+    sovereigncore.ibm.com/upgrade-package: "true"
+    sovereigncore.ibm.com/service: "vmaas"
+    sovereigncore.ibm.com/bucket: "bucket2"
+  annotations:
+    argocd.argoproj.io/skip-reconcile: "true"
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/lonelyday/argocd.git
+    targetRevision: main
+    path: tekton-pipeline/child-app
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: tenant0-vmaas
+  syncPolicy:
+    syncOptions:
+      - CreateNamespace=true

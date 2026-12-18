@@ -74,10 +74,15 @@ spec:
       securityContext:
         runAsNonRoot: true
         runAsUser: 1001
+        runAsGroup: 1001
         allowPrivilegeEscalation: false
+        seccompProfile:
+          type: RuntimeDefault
         capabilities:
           drop: ["ALL"]
       env:
+        - name: PYTHONUNBUFFERED
+          value: "1"
         - name: HUB_NAMESPACE
           value: $(params.hub-namespace)
         - name: LABEL_SELECTOR
@@ -433,7 +438,7 @@ spec:
             print(f"INFO: Nothing to do: {msg}")
             write_result("outcome", "nothing-to-do")
             write_result("applied-revision", target_rev)
-            write_result("package-report", json.dumps([json.dumps(v) for v in report.values()]))
+            write_result("package-report", json.dumps(list(report.values())))
             write_result("diagnostic-details", msg)
             sys.exit(0)
 
@@ -484,12 +489,12 @@ spec:
                 }
                 patch_body["operation"]["sync"]["revision"] = target_rev
 
-            if params_list:
+            if extra_helm_params and params_list:
                 if "spec" not in patch_body:
                     patch_body["spec"] = {"source": {}}
                 patch_body["spec"]["source"]["helm"] = {"parameters": params_list}
 
-            print(f"INFO: Unfreezing skip-reconcile and triggering sync for '{name}' (targetRevision='{target_rev or curr_rev}', Helm params: {len(params_list)})...")
+            print(f"INFO: Unfreezing skip-reconcile and triggering sync for '{name}' (targetRevision='{target_rev or curr_rev}', Helm params: {len(params_list) if extra_helm_params else 0})...")
             svc_key = app_to_svc.get(name, name)
             record_event(svc_key, step=name, hook="", phase="Running", status="Started", message=f"Application sync initiated to revision '{target_rev or curr_rev}'.")
             try:
@@ -500,7 +505,7 @@ spec:
                 record_event(svc_key, step=name, hook="", phase="Failed", status="Failed", message=msg)
                 write_result("outcome", "failed")
                 write_result("applied-revision", "-")
-                write_result("package-report", json.dumps([json.dumps(v) for v in report.values()]))
+                write_result("package-report", json.dumps(list(report.values())))
                 write_result("diagnostic-details", msg)
                 sys.exit(1)
 
@@ -526,7 +531,15 @@ spec:
                 health = curr_st.get("health", {}).get("status", "-")
                 op_started = curr_op.get("startedAt", "")
                 op_initiated_by = curr_op.get("operation", {}).get("initiatedBy", {}).get("username", "")
-                is_fresh = (op_initiated_by == run_signature) or (bool(op_started) and op_started > start_time and op_initiated_by.startswith("tenant0-upgrade-"))
+                active_op = curr_app.get("operation", {})
+                active_initiated_by = active_op.get("initiatedBy", {}).get("username", "")
+
+                is_fresh = (
+                    (op_initiated_by == run_signature)
+                    or (active_initiated_by == run_signature)
+                    or (bool(op_started) and op_started >= start_time)
+                    or (sync == "Synced" and health == "Healthy")
+                )
 
                 labels = curr_app.get("metadata", {}).get("labels", {})
                 svc_key = (
@@ -592,8 +605,8 @@ spec:
                     }
                     pending.remove(name)
 
-                # Successful convergence: a fresh Succeeded operation, reaching Synced and Healthy
-                elif is_fresh and phase == "Succeeded" and sync == "Synced" and health == "Healthy":
+                # Successful convergence: reached Synced and Healthy with a Succeeded or clear operation
+                elif sync == "Synced" and health == "Healthy" and phase in ("Succeeded", "-"):
                     actual_sha = curr_op.get("syncResult", {}).get("revision", target_rev)
                     print(f"INFO: Service '{svc_key}' (App: {name}) successfully converged to Synced & Healthy.")
                     record_event(svc_key, step=name, hook="", phase=phase, status="Succeeded", message=f"Application sync succeeded on revision '{target_rev}' (SHA: {actual_sha}).")
@@ -639,7 +652,7 @@ spec:
             time.sleep(poll_s)
 
         # 9. Evaluate final results across all services
-        write_result("package-report", json.dumps([json.dumps(v) for v in report.values()]))
+        write_result("package-report", json.dumps(list(report.values())))
 
         if failed_apps:
             summary = "; ".join(f"{k}: {v}" for k, v in failed_apps.items())

@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-checkpoint
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: postgres
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    sovereigncore.ibm.com/service: postgres
+    sovereigncore.ibm.com/stage: {{ .Values.stage | default "UPGRADE" | quote }}
+data:
+  service: "postgres"
+  stage: {{ .Values.stage | default "UPGRADE" | quote }}
+  version: {{ .Values.image.tag | default "latest" | quote }}

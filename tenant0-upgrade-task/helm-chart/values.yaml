@@ -1,0 +1,55 @@
+# Default values for tenant0-argocd-runner.
+# This is a YAML-formatted file.
+
+# Target namespace where Tekton Task and Runner ServiceAccount are deployed
+namespace:
+  name: tenant0-upgrade
+  create: true
+
+# Runner ServiceAccount configuration
+serviceAccount:
+  create: true
+  name: tenant0-upgrade-runner
+  annotations: {}
+
+# Hub (ArgoCD) namespace and RBAC permissions
+hub:
+  namespace: openshift-gitops
+  role:
+    create: true
+    name: tenant0-argocd-runner-role
+  roleBinding:
+    create: true
+    name: tenant0-argocd-runner-binding
+
+# ArgoCD Runner Tekton Task configuration
+runner:
+  name: tenant0-upgrade-argocd-runner-v1
+
+  image:
+    repository: registry.access.redhat.com/ubi9/python-312-minimal
+    tag: latest
+    pullPolicy: IfNotPresent
+
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 128Mi
+
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1001
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+        - ALL
+
+  # Default values for Task parameters
+  defaults:
+    labelSelector: "sovereigncore.ibm.com/upgrade-package=true"
+    timeoutSeconds: "600"
+    pollSeconds: "5"
+    helmParameters: "{}"
