@@ -27,6 +27,8 @@ class BaseUpgradeTest:
         self.cluster_outputs = {}
         self.passed = True
         self.taskrun_name = None
+        self.service_name = "postgres"
+        self.service_namespace = "tenant0-postgres"
 
         self.workspace_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
         self.reports_dir = os.path.join(self.workspace_dir, "reports")
@@ -153,6 +155,8 @@ class BaseUpgradeTest:
             raise TimeoutError(f"TaskRun {self.taskrun_name} did not complete within {timeout_s}s")
 
         cond_status, reason = terminal_status
+        if cond_status != "True":
+            raise AssertionError(f"TaskRun {self.taskrun_name} did not succeed: status={cond_status}, reason={reason}")
         return cond_status, reason
 
     def get_tekton_results(self):
@@ -166,20 +170,23 @@ class BaseUpgradeTest:
         except Exception:
             return {}
 
-    def capture_cluster_outputs(self):
+    def capture_cluster_outputs(self, service_name=None, service_namespace=None):
         """Collect the 3 mandatory cluster artifacts."""
+        svc = service_name or getattr(self, "service_name", "postgres")
+        ns = service_namespace or getattr(self, "service_namespace", "tenant0-postgres")
+
         # 1. Spoke Status ConfigMap
-        cmd1 = "kubectl get cm tenant0-upgrade-status-postgres -n tenant0-postgres -o yaml"
+        cmd1 = f"kubectl get cm tenant0-upgrade-status-{svc} -n {ns} -o yaml"
         out1, err1, _ = self.run_cmd(cmd1, check=False)
-        self.cluster_outputs["1. Spoke Status ConfigMap (tenant0-postgres/tenant0-upgrade-status-postgres)"] = {
+        self.cluster_outputs[f"1. Spoke Status ConfigMap ({ns}/tenant0-upgrade-status-{svc})"] = {
             "cmd": cmd1,
             "output": out1 or err1
         }
 
         # 2. Hub Events ConfigMap
-        cmd2 = "kubectl get cm tenant0-upgrade-events-postgres -n openshift-pipelines -o yaml"
+        cmd2 = f"kubectl get cm tenant0-upgrade-events-{svc} -n openshift-pipelines -o yaml"
         out2, err2, _ = self.run_cmd(cmd2, check=False)
-        self.cluster_outputs["2. Hub Events ConfigMap (openshift-pipelines/tenant0-upgrade-events-postgres)"] = {
+        self.cluster_outputs[f"2. Hub Events ConfigMap (openshift-pipelines/tenant0-upgrade-events-{svc})"] = {
             "cmd": cmd2,
             "output": out2 or err2
         }
@@ -196,6 +203,8 @@ class BaseUpgradeTest:
 
     def generate_html_report(self):
         """Generate standalone HTML report with CSS and artifacts."""
+        if not self.cluster_outputs:
+            self.capture_cluster_outputs()
         end_time = datetime.now()
         duration_s = round((end_time - self.start_time).total_seconds(), 2)
         timestamp_str = self.start_time.strftime("%Y%m%d_%H%M%S")
@@ -409,11 +418,8 @@ class BaseUpgradeTest:
         print(f"HTML Report generated at: \033[94m{report_path}\033[0m")
         print(f"================================================================================\n")
 
-        print("=== 1. Spoke Status ConfigMap (tenant0-postgres/tenant0-upgrade-status-postgres) ===")
-        print(self.cluster_outputs.get("1. Spoke Status ConfigMap (tenant0-postgres/tenant0-upgrade-status-postgres)", {}).get("output", ""))
-        print("\n=== 2. Hub Events ConfigMap (openshift-pipelines/tenant0-upgrade-events-postgres) ===")
-        print(self.cluster_outputs.get("2. Hub Events ConfigMap (openshift-pipelines/tenant0-upgrade-events-postgres)", {}).get("output", ""))
-        print("\n=== 3. Latest TaskRun Results (openshift-pipelines) ===")
-        print(self.cluster_outputs.get("3. Latest TaskRun Results (openshift-pipelines)", {}).get("output", ""))
+        for title, item in self.cluster_outputs.items():
+            print(f"\n=== {title} ===")
+            print(item.get("output", ""))
 
         return report_path

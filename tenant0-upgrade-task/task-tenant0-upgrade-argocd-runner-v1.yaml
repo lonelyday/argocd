@@ -60,7 +60,7 @@ spec:
     - name: app-refs
       description: "Comma-separated list of managed Application references (namespace/name)."
     - name: package-report
-      type: array
+      type: string
       description: "Structured JSON array reporting granular outcome, revision, and health per service."
     - name: diagnostic-details
       description: "Detailed diagnostic summary or failure cause for troubleshooting."
