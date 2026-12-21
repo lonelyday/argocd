@@ -30,6 +30,12 @@ class CugaPrecheckTest(BaseUpgradeTest):
         try:
             # 1. Arrange: Deploy CUGA precheck package
             def deploy_cuga_package():
+                # Clean up any other test packages so runner focuses exclusively on CUGA
+                self.run_cmd("kubectl delete cm tenant0-upgrade-package-postgres tenant0-upgrade-package-vmaas tenant0-upgrade-package-agentsaas -n openshift-pipelines --ignore-not-found=true", check=False)
+                self.run_cmd("kubectl delete cm tenant0-upgrade-package-postgres tenant0-upgrade-package-vmaas tenant0-upgrade-package-agentsaas -n openshift-gitops --ignore-not-found=true", check=False)
+                # Clear lingering operations from any prior test applications
+                self.run_cmd("kubectl patch application postgres-upgrade-parent vmaas-upgrade-parent cuga-upgrade-parent -n openshift-gitops --type=merge -p '{\"operation\":null}'", check=False)
+                
                 reg_cm = os.path.join(self.workspace_dir, "fixtures", "argocd-package-cuga-precheck", "00-package-registration-cm.yaml")
                 parent_app = os.path.join(self.workspace_dir, "fixtures", "argocd-package-cuga-precheck", "10-parent-app.yaml")
                 self.run_cmd(f"kubectl apply -f {reg_cm}")
