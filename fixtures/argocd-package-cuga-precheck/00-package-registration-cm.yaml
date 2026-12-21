@@ -5,7 +5,7 @@ metadata:
   namespace: openshift-pipelines
   labels:
     sovereigncore.ibm.com/upgrade-package: "true"
-    sovereigncore.ibm.com/tenant0/upgrade-package: "true"
+    tenant0.sovereigncore.ibm.com/upgrade-package: "true"
     sovereigncore.ibm.com/service: "cuga"
     sovereigncore.ibm.com/bucket: "remaining"
 data:
