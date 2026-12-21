@@ -1,0 +1,6 @@
+apiVersion: v2
+name: cuga-stage-chart
+description: CUGA Tenant 0 upgrade stage hook as a Job on the Hub
+type: application
+version: 0.1.0
+appVersion: "1.0"

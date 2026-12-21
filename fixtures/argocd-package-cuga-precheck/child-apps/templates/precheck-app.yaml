@@ -1,0 +1,34 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cuga-upgrade-precheck
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+  labels:
+    sovereigncore.ibm.com/upgrade-role: "child-app"
+    sovereigncore.ibm.com/upgrade-step: "precheck"
+    sovereigncore.ibm.com/service: "cuga"
+spec:
+  project: default
+  source:
+    repoURL: {{ .Values.repoURL }}
+    targetRevision: {{ .Values.targetRevision }}
+    path: fixtures/argocd-package-cuga-precheck/cuga-stage-chart
+    helm:
+      parameters:
+        - name: stage
+          value: "precheck"
+        - name: targetImageTag
+          value: {{ .Values.targetImageTag | default "" | quote }}
+        - name: agentNamespace
+          value: {{ .Values.agentNamespace | default "agent-service-broker" | quote }}
+  destination:
+    server: {{ .Values.server }}
+    namespace: {{ .Values.agentNamespace | default "agent-service-broker" }}
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

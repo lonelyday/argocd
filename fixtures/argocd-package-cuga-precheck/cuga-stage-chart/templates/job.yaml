@@ -1,0 +1,64 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  generateName: {{ .Release.Name }}-precheck-
+  namespace: {{ .Values.agentNamespace | default .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation, HookSucceeded
+  labels:
+    sovereigncore.ibm.com/upgrade-role: "hook"
+    sovereigncore.ibm.com/upgrade-step: "precheck"
+    sovereigncore.ibm.com/service: "cuga"
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: {{ .Values.activeDeadlineSeconds | default 180 }}
+  ttlSecondsAfterFinished: 120
+  template:
+    metadata:
+      labels:
+        sovereigncore.ibm.com/upgrade-role: "hook"
+        sovereigncore.ibm.com/upgrade-step: "precheck"
+        sovereigncore.ibm.com/service: "cuga"
+    spec:
+      serviceAccountName: tenant0-upgrade-cuga-precheck
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: precheck
+          image: {{ .Values.image | quote }}
+          command: ["/bin/sh", "/scripts/precheck.sh"]
+          env:
+            - name: NS
+              value: {{ .Values.agentNamespace | default "agent-service-broker" | quote }}
+            - name: TARGET
+              value: {{ .Values.targetImageTag | default "" | quote }}
+            - name: STAGE
+              value: "precheck"
+            - name: SCRIPT_DIR
+              value: "/scripts"
+            - name: HOME
+              value: "/tmp"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: scripts
+          configMap:
+            name: tenant0-upgrade-cuga-precheck-scripts
+        - name: tmp
+          emptyDir: {}

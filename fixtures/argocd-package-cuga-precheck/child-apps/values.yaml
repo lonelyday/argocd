@@ -1,0 +1,5 @@
+repoURL: https://github.com/lonelyday/argocd.git
+targetRevision: main
+server: https://kubernetes.default.svc
+agentNamespace: agent-service-broker
+targetImageTag: ""

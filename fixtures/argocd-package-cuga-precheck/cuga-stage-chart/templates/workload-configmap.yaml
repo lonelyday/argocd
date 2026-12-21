@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-checkpoint
+  namespace: {{ .Values.agentNamespace | default .Release.Namespace }}
+  annotations:
+    sovereigncore.ibm.com/sync-timestamp: {{ now | date "2006-01-02T15:04:05Z07:00" | quote }}
+  labels:
+    app.kubernetes.io/name: cuga
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    sovereigncore.ibm.com/service: cuga
+    sovereigncore.ibm.com/stage: {{ .Values.stage | default "precheck" | quote }}
+data:
+  service: "cuga"
+  stage: {{ .Values.stage | default "precheck" | quote }}

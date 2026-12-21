@@ -1,0 +1,12 @@
+stage: "precheck"
+targetImageTag: ""
+agentNamespace: "agent-service-broker"
+image: "registry-quay-quay-enterprise.apps.mgmt.sovereign.apps.sukiennice.cp.fyre.ibm.com/sovcloud/cp/sovereign-cloud-platform/tekton-baseimage:release-1.3"
+activeDeadlineSeconds: 180
+resources:
+  requests:
+    cpu: 10m
+    memory: 16Mi
+  limits:
+    cpu: 100m
+    memory: 64Mi
