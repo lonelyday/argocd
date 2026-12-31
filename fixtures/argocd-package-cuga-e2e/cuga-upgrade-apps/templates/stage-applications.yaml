@@ -1,0 +1,35 @@
+{{- /* Sync wave 0 PRECHECK, 1 UPGRADE, 2 HEALTH. Each stage Application syncs on its own once the parent creates or changes it. */ -}}
+{{- /* Copy of the PR template. Only the source (git instead of registry) and the name prefix differ. */ -}}
+{{- range $wave, $stage := list "precheck" "upgrade" "health" }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cuga-e2e-{{ $stage }}
+  namespace: {{ $.Values.gitopsNamespace }}
+  labels:
+    sovereigncore.ibm.com/service: cuga
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ $wave | quote }}
+spec:
+  project: {{ $.Values.project }}
+  source:
+    repoURL: {{ $.Values.repoURL | quote }}
+    targetRevision: {{ $.Values.targetRevision | quote }}
+    path: {{ $.Values.stageChartPath | quote }}
+    helm:
+      parameters:
+        - name: stage
+          value: {{ $stage | quote }}
+        - name: targetImageTag
+          value: {{ $.Values.targetImageTag | quote }}
+        - name: agentNamespace
+          value: {{ $.Values.agentNamespace | quote }}
+        - name: marker
+          value: {{ $.Values.marker | quote }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: {{ $.Values.agentNamespace }}
+  syncPolicy:
+    automated: {}
+{{- end }}

@@ -1,0 +1,6 @@
+apiVersion: v2
+name: cuga-upgrade-stage
+description: One CUGA Tenant 0 upgrade stage as a hook Job on the Hub. Set stage to precheck, upgrade or health.
+type: application
+version: 0.4.1
+appVersion: "1.0"

@@ -1,0 +1,24 @@
+# E2E fixture for the CUGA ArgoCD package from PR #6159 (mcsp, feat/tenant0-cuga-upgrade-tekton).
+# Parent as delivered by the PR (02-parent.yaml): no automated sync, the runner starts it.
+# Differences from the PR, only because charts come from git here and not from the registry:
+#   - source is the git path of cuga-upgrade-apps (same chart as in the PR, source of the children changed)
+#   - label upgrade-package=true so the runner discovers it directly (the PR keeps discovery off)
+#   - name prefix cuga-e2e- so it does not collide with the older cuga-upgrade-parent test app
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cuga-e2e-parent
+  namespace: openshift-gitops
+  labels:
+    sovereigncore.ibm.com/service: cuga
+    sovereigncore.ibm.com/bucket: remaining
+    sovereigncore.ibm.com/upgrade-package: "true"
+spec:
+  project: mcsp-sovereign-clouds
+  source:
+    repoURL: https://github.com/lonelyday/argocd.git
+    targetRevision: main
+    path: fixtures/argocd-package-cuga-e2e/cuga-upgrade-apps
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: openshift-gitops

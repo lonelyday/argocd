@@ -1,0 +1,14 @@
+# Empty means: the stage Jobs read CUGA_AGENT_IMAGE_TAG from the agent-service-broker Deployment.
+targetImageTag: ""
+# Namespace of the CugaAgent records and of the stage Jobs, on the Hub.
+agentNamespace: agent-service-broker
+# GitOps namespace and project that own the stage Applications.
+gitopsNamespace: openshift-gitops
+project: mcsp-sovereign-clouds
+# Where the stage chart is read from (the PR reads it from the chart registry).
+repoURL: https://github.com/lonelyday/argocd.git
+targetRevision: main
+stageChartPath: fixtures/argocd-package-cuga-e2e/cuga-upgrade-stage
+# false = stage charts exactly as in the PR (hooks only).
+# true  = each stage also renders one regular ConfigMap, so the child can become OutOfSync and auto-sync.
+marker: false

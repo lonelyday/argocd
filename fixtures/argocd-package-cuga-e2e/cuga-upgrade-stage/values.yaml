@@ -1,0 +1,18 @@
+# precheck, upgrade or health. No default on purpose: rendering without it fails.
+stage: ""
+# Empty means: read CUGA_AGENT_IMAGE_TAG from the agent-service-broker Deployment.
+targetImageTag: ""
+# Namespace of the CugaAgent records, the broker Deployment, the status ConfigMap and this Job.
+agentNamespace: agent-service-broker
+pullSecretName: agent-service-broker-pull-secret
+# Changed from the PR for this cluster: full image of the Quay mirror (the PR builds it as imagesRepo + image).
+image: registry-quay-quay-enterprise.apps.mgmt.sovereign.apps.sukiennice.cp.fyre.ibm.com/sovcloud/cp/sovereign-cloud-platform/tekton-baseimage:release-1.3
+activeDeadlineSeconds: 3600
+resources:
+  requests: {cpu: 100m, memory: 128Mi}
+  limits: {cpu: 500m, memory: 256Mi}
+registry:
+  imagesRepo: ""
+# Added for the e2e test (not in the PR). false = hooks only, as in the PR.
+# true = also one regular ConfigMap per stage, so the Application can be OutOfSync and auto-sync.
+marker: false

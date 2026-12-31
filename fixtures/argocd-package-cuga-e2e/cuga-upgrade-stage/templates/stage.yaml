@@ -1,0 +1,139 @@
+{{- $stage := include "cuga-upgrade-stage.stage" . }}
+{{- if not (has $stage (list "precheck" "upgrade" "health")) }}
+{{- fail (printf "stage must be precheck, upgrade or health, got %q" $stage) }}
+{{- end }}
+{{- $name := include "cuga-upgrade-stage.name" . }}
+{{- $ns := .Values.agentNamespace }}
+{{- /* Everything here is a Sync hook, so the stage runs on every sync and failure shows as a failed sync. */ -}}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "cuga-upgrade-stage.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "-2"
+imagePullSecrets:
+  - name: {{ .Values.pullSecretName }}
+---
+# Only what the script of this stage calls. tests/run_tests.py checks that against the scripts.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "cuga-upgrade-stage.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "-2"
+rules:
+  - apiGroups: ["cuga.ibm.com"]
+    resources: ["cugaagents"]
+    verbs: ["get", "list"{{ if eq $stage "upgrade" }}, "patch"{{ end }}]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: ["agent-service-broker-deployment"]
+    verbs: ["get"]
+  # The status ConfigMap is created by the first stage. create cannot be limited by name.
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["tenant0-upgrade-status-cuga"]
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "cuga-upgrade-stage.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "-2"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ $ns }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-scripts
+  namespace: {{ $ns }}
+  labels:
+    {{- include "cuga-upgrade-stage.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "-1"
+data:
+  common.sh: |
+    {{- .Files.Get "files/common.sh" | nindent 4 }}
+  {{ $stage }}.sh: |
+    {{- .Files.Get (printf "files/%s.sh" $stage) | nindent 4 }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "cuga-upgrade-stage.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: {{ .Values.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- include "cuga-upgrade-stage.labels" . | nindent 8 }}
+    spec:
+      serviceAccountName: {{ $name }}
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: {{ $stage }}
+          image: '{{ .Values.registry.imagesRepo }}{{ .Values.image }}'
+          command: ["/bin/sh", "/scripts/{{ $stage }}.sh"]
+          env:
+            - {name: NS, value: {{ $ns | quote }}}
+            - {name: TARGET, value: {{ .Values.targetImageTag | quote }}}
+            - {name: STAGE, value: {{ $stage | quote }}}
+            - {name: SCRIPT_DIR, value: /scripts}
+            - {name: HOME, value: /tmp}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - {name: scripts, mountPath: /scripts, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: scripts
+          configMap:
+            name: {{ $name }}-scripts
+        - name: tmp
+          emptyDir: {}

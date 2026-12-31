@@ -1,0 +1,13 @@
+{{- /* Added for the e2e test, not in the PR. A regular (non-hook) resource: without it the stage Application has nothing to compare, is Synced from creation and automated sync never fires. */ -}}
+{{- if eq (toString .Values.marker) "true" }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "cuga-upgrade-stage.name" . }}-target
+  namespace: {{ .Values.agentNamespace }}
+  labels:
+    {{- include "cuga-upgrade-stage.labels" . | nindent 4 }}
+data:
+  stage: {{ include "cuga-upgrade-stage.stage" . | quote }}
+  targetImageTag: {{ .Values.targetImageTag | quote }}
+{{- end }}
