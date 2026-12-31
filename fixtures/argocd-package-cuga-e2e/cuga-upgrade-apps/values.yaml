@@ -11,4 +11,4 @@ targetRevision: main
 stageChartPath: fixtures/argocd-package-cuga-e2e/cuga-upgrade-stage
 # false = stage charts exactly as in the PR (hooks only).
 # true  = each stage also renders one regular ConfigMap, so the child can become OutOfSync and auto-sync.
-marker: false
+marker: true
