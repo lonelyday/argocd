@@ -84,7 +84,10 @@ data:
   common.sh: |
     {{- .Files.Get "files/common.sh" | nindent 4 }}
   {{ $stage }}.sh: |
-    {{- .Files.Get (printf "files/%s.sh" $stage) | nindent 4 }}
+    {{- /* e2e test only: mockHealth swaps health.sh for health-mock.sh (same checks, passes at the end). */ -}}
+    {{- $file := printf "files/%s.sh" $stage }}
+    {{- if and (eq $stage "health") (eq (toString .Values.mockHealth) "true") }}{{ $file = "files/health-mock.sh" }}{{ end }}
+    {{- .Files.Get $file | nindent 4 }}
 ---
 apiVersion: batch/v1
 kind: Job

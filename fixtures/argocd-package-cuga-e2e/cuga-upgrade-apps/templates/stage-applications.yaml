@@ -27,6 +27,8 @@ spec:
           value: {{ $.Values.agentNamespace | quote }}
         - name: marker
           value: {{ $.Values.marker | quote }}
+        - name: mockHealth
+          value: {{ $.Values.mockHealth | quote }}
   destination:
     server: https://kubernetes.default.svc
     namespace: {{ $.Values.agentNamespace }}

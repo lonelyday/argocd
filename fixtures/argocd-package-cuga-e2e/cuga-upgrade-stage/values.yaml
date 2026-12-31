@@ -16,3 +16,5 @@ registry:
 # Added for the e2e test (not in the PR). false = hooks only, as in the PR.
 # true = also one regular ConfigMap per stage, so the Application can be OutOfSync and auto-sync.
 marker: false
+# Added for the e2e test (not in the PR). true = HEALTH uses files/health-mock.sh and can pass.
+mockHealth: false
