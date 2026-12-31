@@ -1,5 +1,7 @@
 # E2E fixture for the CUGA ArgoCD package from PR #6159 (mcsp, feat/tenant0-cuga-upgrade-tekton).
-# Parent as delivered by the PR (02-parent.yaml): no automated sync, the runner starts it.
+# Parent follows our model (as the postgres/vmaas/agentsaas fixtures), NOT the PR's 02-parent.yaml:
+#   - skip-reconcile "true": the parent is dormant until the runner removes the annotation
+#   - syncPolicy.automated: required by the spec (V-10), applied once the runner starts the parent
 # Differences from the PR, only because charts come from git here and not from the registry:
 #   - source is the git path of cuga-upgrade-apps (same chart as in the PR, source of the children changed)
 #   - label upgrade-package=true so the runner discovers it directly (the PR keeps discovery off)
@@ -13,6 +15,8 @@ metadata:
     sovereigncore.ibm.com/service: cuga
     sovereigncore.ibm.com/bucket: remaining
     sovereigncore.ibm.com/upgrade-package: "true"
+  annotations:
+    argocd.argoproj.io/skip-reconcile: "true"
 spec:
   project: mcsp-sovereign-clouds
   source:
@@ -22,3 +26,9 @@ spec:
   destination:
     server: https://kubernetes.default.svc
     namespace: openshift-gitops
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
